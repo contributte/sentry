@@ -19,7 +19,8 @@ class NetteApplicationMonitor
 
 	public function onRequest(Application $application, Request $request): void
 	{
-		if ($request->isMethod(Request::FORWARD)) {
+		// Request::Forward is not available in nette/application 3.1
+		if ($request->isMethod('FORWARD')) {
 			return;
 		}
 
