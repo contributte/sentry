@@ -62,7 +62,7 @@ class NetteSecurityIntegration extends BaseIntegration
 		$identityId = $identity->getId();
 
 		$bag = new UserDataBag(
-			is_scalar($identityId) ? (string) $identityId : '',
+			(string) $identityId,
 			is_string($identityData['email'] ?? null) ? $identityData['email'] : null,
 			$httpRequest->getRemoteAddress(),
 			is_string($identityData['username'] ?? null) ? $identityData['username'] : null

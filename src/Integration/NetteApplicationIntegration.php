@@ -3,7 +3,6 @@
 namespace Contributte\Sentry\Integration;
 
 use Nette\Application\Application;
-use Nette\Application\Request;
 use Nette\DI\Container;
 use Sentry\Breadcrumb;
 use Sentry\Event;
@@ -33,10 +32,11 @@ class NetteApplicationIntegration extends BaseIntegration
 				'params' => $request->getParameters(),
 			];
 
-			if ($request->hasFlag(Request::VARYING)) {
-				$data['flag'] = Request::VARYING;
-			} elseif ($request->hasFlag(Request::RESTORED)) {
-				$data['flag'] = Request::RESTORED;
+			// Request::Varying and Request::Restored are not available in nette/application 3.1
+			if ($request->hasFlag('varying')) {
+				$data['flag'] = 'varying';
+			} elseif ($request->hasFlag('restored')) {
+				$data['flag'] = 'restored';
 			}
 
 			$event->setBreadcrumb(
@@ -47,7 +47,7 @@ class NetteApplicationIntegration extends BaseIntegration
 							Breadcrumb::LEVEL_INFO,
 							Breadcrumb::TYPE_HTTP,
 							'nette_application_request',
-							sprintf('Nette Application Request #%s', (int) $n + 1),
+							sprintf('Nette Application Request #%s', $n + 1),
 							$data
 						),
 					]
