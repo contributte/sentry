@@ -20,9 +20,7 @@
   "require": {
     "php": ">=8.2",
     "sentry/sentry": "^4.6.0",
-    "guzzlehttp/guzzle": "^7.8.1",
-    "guzzlehttp/psr7": "^2.6.3",
-    "php-http/guzzle7-adapter": "^1.1.0"
+    "guzzlehttp/psr7": "^2.6.3"
   },
   "require-dev": {
     "contributte/qa": "~0.4.0",
@@ -43,7 +41,6 @@
     "nette/utils": "<3.2.8",
     "nette/http": "<3.2.1",
     "tracy/tracy": "<2.10.0",
-    "php-http/discovery": "<1.14.0",
     "symfony/options-resolver": "<6.0.0"
   },
   "autoload": {
@@ -62,8 +59,7 @@
     "sort-packages": true,
     "allow-plugins": {
       "dealerdirect/phpcodesniffer-composer-installer": true,
-      "composer/package-versions-deprecated": true,
-      "php-http/discovery": true
+      "composer/package-versions-deprecated": true
     }
   },
   "extra": {
