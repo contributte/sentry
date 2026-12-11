@@ -53,7 +53,7 @@ class NetteRequestFetcher implements RequestFetcherInterface
 		return $request
 			->withCookieParams($httpRequest->getCookies())
 			->withQueryParams($httpRequest->getUrl()->getQueryParameters())
-			->withParsedBody(is_array($post) && $post !== [] ? $post : null)
+			->withParsedBody($post !== [] ? $post : null)
 			->withUploadedFiles($this->convertFiles($httpRequest->getFiles()));
 	}
 
