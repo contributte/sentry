@@ -48,13 +48,21 @@ class NetteRequestFetcher implements RequestFetcherInterface
 			$serverParams
 		);
 
-		$post = $httpRequest->getPost();
-
 		return $request
 			->withCookieParams($httpRequest->getCookies())
 			->withQueryParams($httpRequest->getUrl()->getQueryParameters())
-			->withParsedBody($post !== [] ? $post : null)
+			->withParsedBody($this->convertParsedBody($httpRequest->getPost()))
 			->withUploadedFiles($this->convertFiles($httpRequest->getFiles()));
+	}
+
+	/**
+	 * getPost() returns mixed in older nette/http versions
+	 *
+	 * @return mixed[]|null
+	 */
+	protected function convertParsedBody(mixed $post): ?array
+	{
+		return is_array($post) && $post !== [] ? $post : null;
 	}
 
 	/**
