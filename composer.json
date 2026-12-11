@@ -20,7 +20,7 @@
   "require": {
     "php": ">=8.2",
     "sentry/sentry": "^4.6.0",
-    "guzzlehttp/psr7": "^2.6.3"
+    "guzzlehttp/psr7": "^2.6.3 || ^3.0.0"
   },
   "require-dev": {
     "contributte/qa": "~0.4.0",
