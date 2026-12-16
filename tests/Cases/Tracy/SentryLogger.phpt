@@ -90,3 +90,39 @@ Toolkit::test(function (): void {
 	Assert::true(true);
 	Mockery::close();
 });
+
+// Messages logged by the SDK while capturing are not captured again
+Toolkit::test(function (): void {
+	$logger = new SentryLogger();
+	$client = mockClient();
+	$client->shouldReceive('captureMessage')
+		->once()
+		->andReturnUsing(function () use ($logger): null {
+			$logger->log('SDK warning', ILogger::WARNING);
+
+			return null;
+		});
+
+	$logger->log('foo', ILogger::ERROR);
+
+	Assert::true(true);
+	Mockery::close();
+});
+
+// Logger is usable after failed capture
+Toolkit::test(function (): void {
+	$logger = new SentryLogger();
+	$client = mockClient();
+	$client->shouldReceive('captureMessage')
+		->once()
+		->andThrow(new RuntimeException('Transport failed'));
+
+	Assert::exception(static fn () => $logger->log('foo', ILogger::ERROR), RuntimeException::class);
+
+	$client = mockClient();
+	$client->shouldReceive('captureMessage')->once()->andReturn(null);
+	$logger->log('bar', ILogger::ERROR);
+
+	Assert::true(true);
+	Mockery::close();
+});
