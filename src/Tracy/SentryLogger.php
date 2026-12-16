@@ -21,6 +21,12 @@ class SentryLogger implements ILogger
 		self::CRITICAL,
 	];
 
+	/**
+	 * Messages logged by the Sentry SDK while capturing (e.g. when the SDK logger is bridged
+	 * to Tracy logger) must not be sent to Sentry again, it would cause infinite recursion
+	 */
+	private static bool $capturing = false;
+
 	public function setCaptureMessages(bool $capture): void
 	{
 		$this->captureMessages = $capture;
@@ -41,14 +47,24 @@ class SentryLogger implements ILogger
 	 */
 	public function log($value, $level = self::INFO): void
 	{
-		if ($value instanceof Throwable) {
-			captureException($value);
-		} elseif (
-			is_string($value)
-			&& $this->captureMessages
-			&& in_array($level, $this->captureLevels, true)
-		) {
-			captureMessage($value, Helpers::mapSeverity($level));
+		if (self::$capturing) {
+			return;
+		}
+
+		self::$capturing = true;
+
+		try {
+			if ($value instanceof Throwable) {
+				captureException($value);
+			} elseif (
+				is_string($value)
+				&& $this->captureMessages
+				&& in_array($level, $this->captureLevels, true)
+			) {
+				captureMessage($value, Helpers::mapSeverity($level));
+			}
+		} finally {
+			self::$capturing = false;
 		}
 	}
 
