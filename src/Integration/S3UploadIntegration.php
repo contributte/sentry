@@ -5,9 +5,9 @@ namespace Contributte\Sentry\Integration;
 use Contributte\Sentry\Exception\Runtime\UploadException;
 use Contributte\Sentry\Upload\S3Uploader;
 use Nette\DI\Container;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\HubInterface;
 use Throwable;
 use Tracy\Debugger;
 use Tracy\Logger;
@@ -19,7 +19,7 @@ class S3UploadIntegration extends BaseIntegration
 	{
 	}
 
-	public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event
+	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
 		$uploader = $this->context->getByType(S3Uploader::class, false);
 

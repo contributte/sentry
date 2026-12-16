@@ -7,7 +7,6 @@ use Psr\Log\LoggerInterface;
 use Sentry\ClientBuilder;
 use Sentry\SentrySdk;
 use Sentry\Serializer\RepresentationSerializerInterface;
-use Sentry\State\Hub;
 use Sentry\Transport\TransportInterface;
 
 class Sentry
@@ -35,14 +34,16 @@ class Sentry
 			throw new LogicalException('Missing Sentry DSN config');
 		}
 
-		$builder = ClientBuilder::create($config['client']);
+		$options = $config['client'];
+
+		if (($config['clientBuilder']['logger'] ?? null) !== null) {
+			$options['logger'] = $config['clientBuilder']['logger'];
+		}
+
+		$builder = ClientBuilder::create($options);
 
 		if (($config['clientBuilder']['representationSerializer'] ?? null) !== null) {
 			$builder->setRepresentationSerializer($config['clientBuilder']['representationSerializer']);
-		}
-
-		if (($config['clientBuilder']['logger'] ?? null) !== null) {
-			$builder->setLogger($config['clientBuilder']['logger']);
 		}
 
 		if (($config['clientBuilder']['sdkIdentifier'] ?? null) !== null) {
@@ -57,10 +58,8 @@ class Sentry
 			$builder->setTransport($config['clientBuilder']['transport']);
 		}
 
-		$hub = new Hub($builder->getClient());
-
-		// Update Sentry Hub (static singleton)
-		SentrySdk::setCurrentHub($hub);
+		// Bind client to Sentry SDK (static singleton)
+		SentrySdk::init($builder->getClient());
 	}
 
 }

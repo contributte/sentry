@@ -6,9 +6,9 @@ use ArrayIterator;
 use Nette\DI\Container;
 use Nette\Http\Session;
 use Sentry\Breadcrumb;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\HubInterface;
 
 class NetteSessionIntegration extends BaseIntegration
 {
@@ -17,7 +17,7 @@ class NetteSessionIntegration extends BaseIntegration
 	{
 	}
 
-	public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event
+	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
 		$session = $this->context->getByType(Session::class, false);
 

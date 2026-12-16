@@ -3,9 +3,10 @@
 namespace Contributte\Sentry\Tracy;
 
 use Contributte\Sentry\Utils\Helpers;
-use Sentry\SentrySdk;
 use Throwable;
 use Tracy\ILogger;
+use function Sentry\captureException;
+use function Sentry\captureMessage;
 
 class SentryLogger implements ILogger
 {
@@ -41,13 +42,13 @@ class SentryLogger implements ILogger
 	public function log($value, $level = self::INFO): void
 	{
 		if ($value instanceof Throwable) {
-			SentrySdk::getCurrentHub()->captureException($value);
+			captureException($value);
 		} elseif (
 			is_string($value)
 			&& $this->captureMessages
 			&& in_array($level, $this->captureLevels, true)
 		) {
-			SentrySdk::getCurrentHub()->captureMessage($value, Helpers::mapSeverity($level));
+			captureMessage($value, Helpers::mapSeverity($level));
 		}
 	}
 

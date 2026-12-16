@@ -32,10 +32,10 @@ For details on how to use this package, check out our [documentation](.docs).
 
 ## Versions
 
-| State       | Version | Branch   | Nette | PHP     |
-|-------------|---------|----------|-------|---------|
-| dev         | `^0.5`  | `master` | 3.2+  | `>=8.2` |
-| stable      | `^0.4`  | `master` | 3.2+  | `>=8.2` |
+| State       | Version | Branch   | Sentry SDK | Nette | PHP     |
+|-------------|---------|----------|------------|-------|---------|
+| dev         | `^0.6`  | `master` | `^5.0`     | 3.2+  | `>=8.2` |
+| stable      | `^0.5`  | `master` | `^4.6`     | 3.1+  | `>=8.2` |
 
 ## Development
 

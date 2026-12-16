@@ -8,10 +8,9 @@ use Nette\Http\IRequest;
 use Nette\Http\Session;
 use Nette\Security\IIdentity;
 use Nette\Security\UserStorage;
-use Sentry\DataCollection\DataCollectionPolicy;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\HubInterface;
 use Sentry\UserDataBag;
 
 class NetteSecurityIntegration extends BaseIntegration
@@ -28,7 +27,7 @@ class NetteSecurityIntegration extends BaseIntegration
 	{
 	}
 
-	public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event
+	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
 		$storage = $this->context->getByType(UserStorage::class, false);
 
@@ -63,7 +62,7 @@ class NetteSecurityIntegration extends BaseIntegration
 			return $event;
 		}
 
-		$collectUserInfo = $this->shouldCollectUserInfo($hub);
+		$collectUserInfo = $client->getOptions()->getDataCollection()->shouldCollectUserInfo();
 
 		/** @var array<string, mixed> $identityData */
 		$identityData = $identity->getData();
@@ -86,16 +85,6 @@ class NetteSecurityIntegration extends BaseIntegration
 		$event->setUser($bag);
 
 		return $event;
-	}
-
-	protected function shouldCollectUserInfo(HubInterface $hub): bool
-	{
-		// sentry/sentry 4.38+ (send_default_pii and data_collection options)
-		if (class_exists(DataCollectionPolicy::class)) {
-			return DataCollectionPolicy::fromHub($hub)->shouldCollectUserInfo();
-		}
-
-		return $hub->getClient()?->getOptions()->shouldSendDefaultPii() ?? false;
 	}
 
 	protected function getIpAddress(bool $collectUserInfo): ?string

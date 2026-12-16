@@ -2,28 +2,28 @@
 
 namespace Contributte\Sentry\Integration;
 
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
 use Sentry\Integration\IntegrationInterface;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
-use Sentry\State\Scope;
 
 abstract class BaseIntegration implements IntegrationInterface
 {
 
-	abstract public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event;
+	abstract public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event;
 
 	public function setupOnce(): void
 	{
-		Scope::addGlobalEventProcessor(function (Event $event, EventHint $hint): ?Event {
-			$hub = SentrySdk::getCurrentHub();
-			$integration = $hub->getIntegration(static::class);
+		SentrySdk::getGlobalScope()->addEventProcessor(function (Event $event, EventHint $hint): ?Event {
+			$client = SentrySdk::getClient();
+			$integration = $client->getIntegration(static::class);
 
 			// The integration could be bound to a client that is not the one
-			// attached to the current hub. If this is the case, bail out
-			if ($integration !== null) {
-				return $this->setup($hub, $event, $hint);
+			// currently active. If this is the case, bail out. The processor is registered
+			// only once per process, so the instance bound to the active client is used.
+			if ($integration instanceof static) {
+				return $integration->setup($client, $event, $hint);
 			}
 
 			return $event;
