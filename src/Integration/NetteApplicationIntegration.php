@@ -5,9 +5,9 @@ namespace Contributte\Sentry\Integration;
 use Nette\Application\Application;
 use Nette\DI\Container;
 use Sentry\Breadcrumb;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\HubInterface;
 
 class NetteApplicationIntegration extends BaseIntegration
 {
@@ -16,7 +16,7 @@ class NetteApplicationIntegration extends BaseIntegration
 	{
 	}
 
-	public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event
+	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
 		$application = $this->context->getByType(Application::class, false);
 

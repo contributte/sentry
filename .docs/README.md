@@ -88,7 +88,6 @@ sentry:
         prefixes: [%appDir%]
         sample_rate: 1
         attach_stacktrace: true
-        context_lines: 6
         enable_compression: true
         environment: local
         logger: php
@@ -102,7 +101,8 @@ sentry:
         max_breadcrumbs: 100
         # before_breadcrumb: ()
         in_app_exclude: []
-        send_default_pii: true
+        data_collection:
+            user_info: true
         max_value_length: 1024
         http_proxy: null
         capture_silenced_errors: false
@@ -145,17 +145,20 @@ sentry:
 Add information about `nette/http` request to Sentry event. It's preferred to use default integration (https://github.com/getsentry/sentry-php/blob/master/src/Integration/RequestIntegration.php).
 
 The Nette request is converted to a PSR-7 request and the request data are collected by the SDK `RequestIntegration`,
-so the SDK options `send_default_pii`, `max_request_body_size` and `data_collection` (sentry/sentry 4.38+) are respected.
-Cookies, the client IP address and sensitive headers (`Authorization`, `Cookie`, ...) are sent only when the SDK allows to collect personal data.
-You can pass the `RequestIntegration` options (e.g. `pii_sanitize_headers`) as the second argument.
+so the SDK options `max_request_body_size` and `data_collection` are respected.
+Values of sensitive cookies, headers and body fields are filtered, the client IP address is sent only when `data_collection.user_info` is enabled.
+Additional headers can be filtered via `data_collection.http_headers`.
 
 ```neon
 sentry:
     client:
         integrations:
             - Contributte\Sentry\Integration\NetteHttpIntegration()
-            # or with custom sanitized headers
-            - Contributte\Sentry\Integration\NetteHttpIntegration(options: [pii_sanitize_headers: [authorization, cookie, x-api-key]])
+
+        # optionally filter custom headers
+        data_collection:
+            http_headers:
+                request: [mode: denyList, terms: [x-api-key]]
 ```
 
 If you want to stick with the SDK integration only, you can pass the Nette request to it directly:
@@ -172,7 +175,7 @@ sentry:
 Add information about `nette/security` logged user (id, username and roles) to Sentry event.
 
 The user e-mail, IP address and identity data are sent only when the SDK allows to collect user info
-(`send_default_pii: true` or `data_collection.user_info: true` on sentry/sentry 4.38+).
+(`data_collection.user_info`, enabled by default).
 
 If you want to send the IP address in anonymized form (IPv4 `/24`, IPv6 `/48`, e.g. `192.168.122.1` → `192.168.122.0`),
 enable the `anonymizeIp` option. The anonymized IP address is then always sent instead of the full one, even if collecting user info is disabled.

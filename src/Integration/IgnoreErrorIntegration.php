@@ -2,11 +2,11 @@
 
 namespace Contributte\Sentry\Integration;
 
+use Contributte\Sentry\Exception\LogicalException;
 use Contributte\Sentry\Utils\Regex;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\HubInterface;
-use Symfony\Component\OptionsResolver\OptionsResolver;
 
 class IgnoreErrorIntegration extends BaseIntegration
 {
@@ -19,21 +19,30 @@ class IgnoreErrorIntegration extends BaseIntegration
 	 */
 	public function __construct(array $options = [])
 	{
-		$resolver = new OptionsResolver();
-		$resolver->setDefaults([
+		$defaults = [
 			'ignore_exception_instance' => [],
 			'ignore_exception_regex' => [],
 			'ignore_message_regex' => [],
-		]);
+		];
 
-		$resolver->setAllowedTypes('ignore_exception_instance', ['array']);
-		$resolver->setAllowedTypes('ignore_exception_regex', ['array']);
-		$resolver->setAllowedTypes('ignore_message_regex', ['array']);
+		$unknown = array_diff_key($options, $defaults);
 
-		$this->options = $resolver->resolve($options);
+		if ($unknown !== []) {
+			throw new LogicalException(sprintf('Unknown option(s) "%s"', implode('", "', array_keys($unknown))));
+		}
+
+		$options += $defaults;
+
+		foreach ($options as $key => $value) {
+			if (!is_array($value)) {
+				throw new LogicalException(sprintf('Option "%s" must be an array, %s given', $key, get_debug_type($value)));
+			}
+		}
+
+		$this->options = $options;
 	}
 
-	public function setup(HubInterface $hub, Event $event, EventHint $hint): ?Event
+	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
 		if ($this->isIgnoredByExceptionInstance($event)) {
 			return null;

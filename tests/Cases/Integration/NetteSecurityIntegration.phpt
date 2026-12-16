@@ -10,10 +10,8 @@ use Nette\Http\UrlScript;
 use Nette\Security\SimpleIdentity;
 use Nette\Security\UserStorage;
 use Sentry\ClientBuilder;
-use Sentry\DataCollection\DataCollectionOptions;
 use Sentry\Event;
 use Sentry\EventHint;
-use Sentry\State\Hub;
 use Sentry\UserDataBag;
 use Tester\Assert;
 
@@ -51,10 +49,10 @@ function processUser(array $clientOptions, bool $anonymizeIp = false, string $re
 		->with(IRequest::class, false)
 		->andReturn($httpRequest);
 
-	$hub = new Hub(ClientBuilder::create($clientOptions + ['default_integrations' => false])->getClient());
+	$client = ClientBuilder::create($clientOptions + ['default_integrations' => false])->getClient();
 
 	$integration = new NetteSecurityIntegration($container, $anonymizeIp);
-	$event = $integration->setup($hub, Event::createEvent(), EventHint::fromArray([]));
+	$event = $integration->setup($client, Event::createEvent(), EventHint::fromArray([]));
 	Assert::type(Event::class, $event);
 
 	$user = $event->getUser();
@@ -63,20 +61,9 @@ function processUser(array $clientOptions, bool $anonymizeIp = false, string $re
 	return $user;
 }
 
-// Default options (send_default_pii: false)
+// Default options (user info is collected)
 Toolkit::test(function (): void {
 	$user = processUser([]);
-
-	Assert::same('42', $user->getId());
-	Assert::same('john', $user->getUsername());
-	Assert::null($user->getEmail());
-	Assert::null($user->getIpAddress());
-	Assert::same(['Roles' => 'admin,user'], $user->getMetadata());
-});
-
-// PII allowed (send_default_pii: true)
-Toolkit::test(function (): void {
-	$user = processUser(['send_default_pii' => true]);
 
 	Assert::same('42', $user->getId());
 	Assert::same('john', $user->getUsername());
@@ -90,34 +77,30 @@ Toolkit::test(function (): void {
 	], $user->getMetadata()['Identity']);
 });
 
-// Anonymized IP address without PII
+// User info disabled
 Toolkit::test(function (): void {
-	$user = processUser([], true);
+	$user = processUser(['data_collection' => ['user_info' => false]]);
+
+	Assert::same('42', $user->getId());
+	Assert::same('john', $user->getUsername());
+	Assert::null($user->getEmail());
+	Assert::null($user->getIpAddress());
+	Assert::same(['Roles' => 'admin,user'], $user->getMetadata());
+});
+
+// Anonymized IP address without user info
+Toolkit::test(function (): void {
+	$user = processUser(['data_collection' => ['user_info' => false]], true);
 
 	Assert::null($user->getEmail());
 	Assert::same('192.168.122.0', $user->getIpAddress());
 	Assert::false(isset($user->getMetadata()['Identity']));
 });
 
-// Anonymized IP address with PII
+// Anonymized IP address with user info
 Toolkit::test(function (): void {
-	$user = processUser(['send_default_pii' => true], true, '2001:db8:85a3:8d3:1319:8a2e:370:7348');
+	$user = processUser([], true, '2001:db8:85a3:8d3:1319:8a2e:370:7348');
 
 	Assert::same('john@example.com', $user->getEmail());
 	Assert::same('2001:db8:85a3::', $user->getIpAddress());
-});
-
-// Data collection option (sentry/sentry 4.38+)
-Toolkit::test(function (): void {
-	if (!class_exists(DataCollectionOptions::class)) {
-		return;
-	}
-
-	$user = processUser(['send_default_pii' => true, 'data_collection' => ['user_info' => false]]);
-	Assert::null($user->getEmail());
-	Assert::null($user->getIpAddress());
-
-	$user = processUser(['data_collection' => ['user_info' => true]]);
-	Assert::same('john@example.com', $user->getEmail());
-	Assert::same('192.168.122.1', $user->getIpAddress());
 });

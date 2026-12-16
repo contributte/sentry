@@ -11,10 +11,8 @@ use Contributte\Tester\Utils\Neonkit;
 use Nette\Bridges\HttpDI\HttpExtension;
 use Nette\DI\Compiler;
 use Nette\DI\InvalidConfigurationException;
-use Sentry\Client;
 use Sentry\Integration\RequestIntegration;
 use Sentry\SentrySdk;
-use Sentry\State\HubInterface;
 use Tester\Assert;
 use Tester\Environment;
 use Tracy\Bridges\Nette\TracyExtension;
@@ -28,7 +26,7 @@ if (!class_exists('Nette\DI\Definitions\ServiceDefinition')) {
 }
 
 Toolkit::setUp(function (): void {
-	SentrySdk::setCurrentHub(Mockery::mock(HubInterface::class));
+	SentrySdk::init();
 });
 
 // Basic
@@ -51,7 +49,7 @@ Toolkit::test(function (): void {
 
 	Assert::count(3, $container->findByType(ILogger::class));
 	Assert::type(MultiLogger::class, $container->getByType(ILogger::class));
-	Assert::count(12, SentrySdk::getCurrentHub()->getClient()->getOptions()->getIntegrations());
+	Assert::count(12, SentrySdk::getClient()->getOptions()->getIntegrations());
 });
 
 // No client setup
@@ -89,7 +87,7 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	Assert::count(12, SentrySdk::getCurrentHub()->getClient()->getOptions()->getIntegrations());
+	Assert::count(12, SentrySdk::getClient()->getOptions()->getIntegrations());
 });
 
 // Enable is string
@@ -109,7 +107,7 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	Assert::equal('12345678', SentrySdk::getCurrentHub()->getClient()->getOptions()->getDsn()->getProjectId());
+	Assert::equal('12345678', SentrySdk::getClient()->getOptions()->getDsn()->getProjectId());
 });
 // Enable is invalid
 Toolkit::test(function (): void {
@@ -154,7 +152,7 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	Assert::count(1, SentrySdk::getCurrentHub()->getClient()->getOptions()->getIntegrations());
+	Assert::count(1, SentrySdk::getClient()->getOptions()->getIntegrations());
 });
 
 // Merge integrations
@@ -179,7 +177,7 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	Assert::count(13, SentrySdk::getCurrentHub()->getClient()->getOptions()->getIntegrations());
+	Assert::count(13, SentrySdk::getClient()->getOptions()->getIntegrations());
 });
 
 // Test client has custom logger
@@ -205,11 +203,7 @@ Toolkit::test(function (): void {
 		->build();
 
 	call_user_func([$container, 'initialize']);
-	$client = SentrySdk::getCurrentHub()->getClient();
-	Assert::notNull($client);
-	$reflectionClass = new ReflectionClass(Client::class);
-	$reflectionProperty = $reflectionClass->getProperty('logger');
-	Assert::true($reflectionProperty->getValue($client) instanceof TracyToPsrLoggerAdapter);
+	Assert::type(TracyToPsrLoggerAdapter::class, SentrySdk::getClient()->getOptions()->getLogger());
 });
 
 // Configure Nette integrations
@@ -227,7 +221,7 @@ Toolkit::test(function (): void {
 					client:
 						dsn: "https://fakefakefake@fakefake.ingest.sentry.io/12345678"
 						integrations:
-							- Contributte\Sentry\Integration\NetteHttpIntegration(options: [pii_sanitize_headers: [x-api-key]])
+							- Contributte\Sentry\Integration\NetteHttpIntegration()
 							- Contributte\Sentry\Integration\NetteSecurityIntegration(anonymizeIp: true)
 							- Sentry\Integration\RequestIntegration(Contributte\Sentry\Integration\NetteRequestFetcher(@Nette\Http\IRequest))
 			'));
@@ -236,7 +230,7 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	$integrations = SentrySdk::getCurrentHub()->getClient()->getOptions()->getIntegrations();
+	$integrations = SentrySdk::getClient()->getOptions()->getIntegrations();
 	Assert::count(3, $integrations);
 	Assert::type(NetteHttpIntegration::class, $integrations[0]);
 	Assert::type(NetteSecurityIntegration::class, $integrations[1]);

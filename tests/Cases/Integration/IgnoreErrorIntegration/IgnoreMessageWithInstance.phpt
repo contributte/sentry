@@ -4,13 +4,11 @@ use Contributte\Sentry\Integration\IgnoreErrorIntegration;
 use Contributte\Tester\Toolkit;
 use Sentry\ClientInterface;
 use Sentry\Event;
+use Sentry\EventHint;
 use Sentry\ExceptionDataBag;
-use Sentry\SentrySdk;
-use Sentry\State\Scope;
 use Tester\Assert;
 use Tests\Fixtures\BadException;
 use Tests\Fixtures\GoodException;
-use function Sentry\withScope;
 
 require_once __DIR__ . '/../../../bootstrap.php';
 
@@ -21,23 +19,13 @@ Toolkit::test(function (): void {
 			GoodException::class,
 		],
 	]);
-	$integration->setupOnce();
-
-	$client = Mockery::mock(ClientInterface::class);
-	$client->shouldReceive('getIntegration')
-		->once()
-		->andReturn($integration);
-
-	SentrySdk::getCurrentHub()->bindClient($client);
 
 	$event = Event::createEvent();
 	$event->setMessage('foo bar');
 	$event->setExceptions([new ExceptionDataBag(new GoodException('bar foo'))]);
 
-	withScope(function (Scope $scope) use ($event): void {
-		$event = $scope->applyToEvent($event);
-		Assert::null($event);
-	});
+	$event = $integration->setup(Mockery::mock(ClientInterface::class), $event, EventHint::fromArray([]));
+	Assert::null($event);
 });
 
 Toolkit::test(function (): void {
@@ -46,21 +34,11 @@ Toolkit::test(function (): void {
 			GoodException::class,
 		],
 	]);
-	$integration->setupOnce();
-
-	$client = Mockery::mock(ClientInterface::class);
-	$client->shouldReceive('getIntegration')
-		->once()
-		->andReturn($integration);
-
-	SentrySdk::getCurrentHub()->bindClient($client);
 
 	$event = Event::createEvent();
 	$event->setMessage('foo bar');
 	$event->setExceptions([new ExceptionDataBag(new BadException('bar foo'))]);
 
-	withScope(function (Scope $scope) use ($event): void {
-		$event = $scope->applyToEvent($event);
-		Assert::notNull($event);
-	});
+	$event = $integration->setup(Mockery::mock(ClientInterface::class), $event, EventHint::fromArray([]));
+	Assert::notNull($event);
 });

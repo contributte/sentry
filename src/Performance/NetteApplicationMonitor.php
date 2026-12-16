@@ -9,6 +9,7 @@ use Nette\Application\Request;
 use Nette\Http\IRequest;
 use Sentry\SentrySdk;
 use Sentry\Tracing\TransactionContext;
+use function Sentry\startTransaction;
 
 class NetteApplicationMonitor
 {
@@ -24,9 +25,9 @@ class NetteApplicationMonitor
 			return;
 		}
 
-		$hub = SentrySdk::getCurrentHub();
+		$scope = SentrySdk::getIsolationScope();
 
-		if ($hub->getTransaction() !== null) {
+		if ($scope->getTransaction() !== null) {
 			throw new PerformanceException('Transaction already started');
 		}
 
@@ -48,7 +49,7 @@ class NetteApplicationMonitor
 			'http.parameters' => $request->getParameters(),
 		]);
 
-		$hub->setSpan($hub->startTransaction($context));
+		$scope->setSpan(startTransaction($context));
 	}
 
 	/**
@@ -56,11 +57,7 @@ class NetteApplicationMonitor
 	 */
 	public function onShutdown(): void
 	{
-		$hub = SentrySdk::getCurrentHub();
-
-		if ($hub->getTransaction() !== null) {
-			$hub->getTransaction()->finish();
-		}
+		SentrySdk::getIsolationScope()->getTransaction()?->finish();
 	}
 
 	public function hook(Application $application, string $hook): void
