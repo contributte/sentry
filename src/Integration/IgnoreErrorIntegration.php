@@ -39,6 +39,10 @@ class IgnoreErrorIntegration extends BaseIntegration
 			}
 		}
 
+		if ($options['ignore_exception_instance'] !== []) {
+			trigger_error('Option "ignore_exception_instance" of IgnoreErrorIntegration is deprecated, use Sentry option "ignore_exceptions" instead (it ignores subclasses and previous exceptions as well)', E_USER_DEPRECATED);
+		}
+
 		$this->options = $options;
 	}
 

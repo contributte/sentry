@@ -276,7 +276,8 @@ sentry:
 
 **ExtraIntegration**
 
-Add extra data to Sentry event. Besides given data, peak memory usage (`memory` preset) and hostname (`hostname` preset) are sent.
+Add extra data to Sentry event. Besides given data, peak memory usage (`memory` preset) is sent.
+The `hostname` preset is deprecated and disabled by default, hostname is sent by the SDK as `server_name` attribute of the event (option `server_name`, shown as a tag in Sentry).
 Environment variables (`env` preset) are not sent by default, because they often contain secrets.
 
 ```neon
@@ -298,17 +299,18 @@ services:
 
 **IgnoreErrorIntegration**
 
-Allow to ignore exceptions or event message.
+Allow to ignore exceptions by message or event message. To ignore exceptions by class, use the SDK option `ignore_exceptions`,
+the option `ignore_exception_instance` is deprecated. Unlike `ignore_exception_instance` (exact class match of the thrown exception),
+`ignore_exceptions` ignores subclasses as well and checks also previous (wrapped) exceptions, values in form `/.../` are regular expressions matched against the class name.
 
 ```neon
 sentry:
     client:
+        ignore_exceptions:
+            - App\Exception\FooException
+            - App\Exception\BarException
         integrations:
             - Contributte\Sentry\Integration\IgnoreErrorIntegration([
-                ignore_exception_instance: [
-                    App\Exception\FooException,
-                    App\Exception\BarException,
-                ],
                 ignore_exception_regex: [
                     '/Deprecated (.*)/'
                 ],
@@ -318,7 +320,7 @@ sentry:
             ])
 ```
 
-Exception classes have to be fully qualified class names (`::class` is not supported in NEON) and must match exactly (subclasses are not ignored).
+Exception classes have to be fully qualified class names (`::class` is not supported in NEON).
 Be careful with `"` and `'`. It does matter.
 
 **S3UploadIntegration**
@@ -431,7 +433,8 @@ Breaking changes in this package:
 - `NetteHttpIntegration` has been removed. The default `RequestIntegration` collects the Nette request via `NetteRequestFetcher` (use `data_collection.http_headers` instead of removed `pii_sanitize_headers` option). `NetteRequestFetcher` accepts the DI container as well (the request is used only if created and not in CLI).
 - `NetteSecurityIntegration` sends identity data only for keys listed in `identityKeys`. The protected method `shouldCollectUserInfo()` has been removed (the SDK option `data_collection.user_info` is used).
 - `NetteSessionIntegration` sends only names of session sections, use `sendData: true` and `sendId: true` for the previous behavior.
-- `ExtraIntegration` does not send environment variables, use `setPreset('env')` for the previous behavior. Hostname is controlled by the `hostname` preset (previously by the `env` preset), use `setPreset('hostname', false)` to disable it.
+- `ExtraIntegration` does not send environment variables, use `setPreset('env')` for the previous behavior. The `hostname` preset is deprecated and disabled by default (hostname is sent by the SDK as `server_name`), previously it was controlled by the `env` preset.
+- `IgnoreErrorIntegration` option `ignore_exception_instance` is deprecated, use the SDK option `ignore_exceptions` (it ignores also subclasses and events with the class in previous exceptions).
 - `logger.captureLevels` replaces the default levels now (previously it was merged with them). List all levels you want to capture.
 - `Sentry::register()` returns the created client and the client is registered as `sentry.client` service.
 - `S3Signer` computes the request date for every signature, `S3Signer::doAuthorization()` receives the date as a new argument.
