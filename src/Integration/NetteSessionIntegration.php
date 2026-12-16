@@ -13,7 +13,15 @@ use Sentry\EventHint;
 class NetteSessionIntegration extends BaseIntegration
 {
 
-	public function __construct(protected Container $context)
+	/**
+	 * @param bool $sendData Send session data, otherwise only names of session sections are sent
+	 * @param bool $sendId Send session ID as a tag (session ID is a credential, use with caution)
+	 */
+	public function __construct(
+		protected Container $context,
+		protected bool $sendData = false,
+		protected bool $sendId = false,
+	)
 	{
 	}
 
@@ -40,7 +48,11 @@ class NetteSessionIntegration extends BaseIntegration
 		$data = [];
 
 		foreach ($iterator as $section) {
-			$data[$section] = iterator_to_array($session->getSection($section)->getIterator());
+			if ($this->sendData) {
+				$data[$section] = iterator_to_array($session->getSection($section)->getIterator());
+			} else {
+				$data['sections'][] = $section;
+			}
 		}
 
 		$event->setBreadcrumb(
@@ -58,7 +70,7 @@ class NetteSessionIntegration extends BaseIntegration
 			)
 		);
 
-		if (PHP_SAPI !== 'cli') {
+		if ($this->sendId && PHP_SAPI !== 'cli') {
 			$event->setTag($session->getName(), $session->getId());
 		}
 

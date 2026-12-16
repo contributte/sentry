@@ -46,6 +46,13 @@ class NetteHttpIntegration extends BaseIntegration
 		$event->setRequest([]);
 		$integrationClass->getMethod('processEvent')->invoke($integration, $event, $client->getOptions());
 
+		// Request has been collected again, so IP address has to be anonymized again
+		$securityIntegration = self::findIntegration($client, NetteSecurityIntegration::class);
+
+		if ($securityIntegration?->isAnonymizeIp() === true) {
+			$securityIntegration->anonymizeEventIpAddress($event, $client);
+		}
+
 		return $event;
 	}
 

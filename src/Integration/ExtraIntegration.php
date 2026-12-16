@@ -9,10 +9,14 @@ use Sentry\EventHint;
 class ExtraIntegration extends BaseIntegration
 {
 
-	/** @var array<string, bool> */
+	/**
+	 * Environment variables (env) may contain secrets, so they are not sent by default
+	 *
+	 * @var array<string, bool>
+	 */
 	protected array $preset = [
 		'memory' => true,
-		'env' => true,
+		'env' => false,
 		'hostname' => true,
 	];
 
@@ -40,7 +44,7 @@ class ExtraIntegration extends BaseIntegration
 			$extra['env'] = getenv();
 		}
 
-		if ($this->preset['env']) {
+		if ($this->preset['hostname']) {
 			$extra['hostname'] = gethostname();
 		}
 
