@@ -3,12 +3,17 @@
 namespace Contributte\Sentry\Upload;
 
 use Contributte\Sentry\Exception\Runtime\UploadException;
-use Throwable;
 
 class S3Uploader
 {
 
-	public function __construct(private S3Signer $signer)
+	/**
+	 * @param int $timeout Upload timeout in seconds, the upload runs synchronously during error handling
+	 */
+	public function __construct(
+		private S3Signer $signer,
+		private int $timeout = 10,
+	)
 	{
 	}
 
@@ -33,34 +38,40 @@ class S3Uploader
 		}
 
 		// Read file
-		$content = file_get_contents($file);
+		$content = @file_get_contents($file);
 
 		if ($content === false) {
 			throw new UploadException(sprintf('Cannot read file: %s', $file));
 		}
 
-		try {
-			$curl = curl_init();
-			curl_setopt_array($curl, [
-				CURLOPT_URL => $url,
-				CURLOPT_RETURNTRANSFER => false,
-				CURLOPT_MAXREDIRS => 10,
-				CURLOPT_TIMEOUT => 0,
-				CURLOPT_FOLLOWLOCATION => true,
-				CURLOPT_CUSTOMREQUEST => 'PUT',
-				CURLOPT_POSTFIELDS => $content,
-				CURLOPT_HTTPHEADER => $headers,
-			]);
+		$curl = curl_init();
 
-			$response = curl_exec($curl);
-
-			curl_close($curl);
-		} catch (Throwable $e) {
-			throw new UploadException('Cannot upload', 0, $e);
+		if ($curl === false) {
+			throw new UploadException('Cannot initialize cURL');
 		}
 
-		if ($response !== true) {
-			throw new UploadException('Upload failed');
+		curl_setopt_array($curl, [
+			CURLOPT_URL => $url,
+			CURLOPT_RETURNTRANSFER => true,
+			CURLOPT_MAXREDIRS => 10,
+			CURLOPT_TIMEOUT => $this->timeout,
+			CURLOPT_CONNECTTIMEOUT => $this->timeout,
+			CURLOPT_FOLLOWLOCATION => true,
+			CURLOPT_CUSTOMREQUEST => 'PUT',
+			CURLOPT_POSTFIELDS => $content,
+			CURLOPT_HTTPHEADER => $headers,
+		]);
+
+		$response = curl_exec($curl);
+		$error = curl_error($curl);
+		$statusCode = curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+
+		if ($response === false) {
+			throw new UploadException(sprintf('Cannot upload: %s', $error));
+		}
+
+		if ($statusCode < 200 || $statusCode >= 300) {
+			throw new UploadException(sprintf('Upload failed with HTTP status %d', $statusCode));
 		}
 
 		return ['url' => $url];

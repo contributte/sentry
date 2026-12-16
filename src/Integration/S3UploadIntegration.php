@@ -2,7 +2,6 @@
 
 namespace Contributte\Sentry\Integration;
 
-use Contributte\Sentry\Exception\Runtime\UploadException;
 use Contributte\Sentry\Upload\S3Uploader;
 use Nette\DI\Container;
 use Sentry\ClientInterface;
@@ -35,21 +34,27 @@ class S3UploadIntegration extends BaseIntegration
 			return $event;
 		}
 
-		// Use logger from Tracy to calculate filename
-		$logger = new Logger(Debugger::$logDirectory, Debugger::$email, Debugger::getBlueScreen());
-		$file = $logger->getExceptionFile($exception);
+		$logDirectory = Debugger::$logDirectory;
 
-		// Render bluescreen to file
-		$bs = Debugger::getBlueScreen();
-		$bs->renderToFile($exception, $file);
+		// Bluescreen cannot be rendered without log directory
+		if ($logDirectory === null || !is_dir($logDirectory)) {
+			return $event;
+		}
 
-		// Upload file
+		// Event processor must never throw, otherwise the whole event is dropped by the SDK
 		try {
+			// Use logger from Tracy to calculate filename
+			$logger = new Logger($logDirectory, Debugger::$email, Debugger::getBlueScreen());
+			$file = $logger->getExceptionFile($exception);
+
+			// Render bluescreen to file (unless it was rendered by Tracy already)
+			if (!is_file($file)) {
+				Debugger::getBlueScreen()->renderToFile($exception, $file);
+			}
+
 			$uploaded = $uploader->upload($file);
-			$event->setTags([
-				'tracy_file' => $uploaded['url'],
-			]);
-		} catch (UploadException) {
+			$event->setTag('tracy_file', $uploaded['url']);
+		} catch (Throwable) {
 			// Do nothing
 		}
 
