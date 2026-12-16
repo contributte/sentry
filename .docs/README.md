@@ -75,7 +75,7 @@ sentry:
             Sentry\Integration\FatalErrorListenerIntegration()
             Sentry\Integration\FrameContextifierIntegration(null)
             Sentry\Integration\ModulesIntegration()
-            Sentry\Integration\RequestIntegration(null)
+            Sentry\Integration\RequestIntegration(Contributte\Sentry\Integration\NetteRequestFetcher())
             Sentry\Integration\TransactionIntegration()
             # Nette
             Contributte\Sentry\Integration\NetteApplicationIntegration()
@@ -209,36 +209,32 @@ sentry:
             - Contributte\Sentry\Integration\NetteApplicationIntegration()
 ```
 
-**NetteHttpIntegration**
+**RequestIntegration with Nette request**
 
-Add information about `nette/http` request to Sentry event. It's preferred to use default integration (https://github.com/getsentry/sentry-php/blob/master/src/Integration/RequestIntegration.php).
+Request data (URL, headers, cookies, body, client IP address) are collected by the SDK `RequestIntegration`,
+which is registered by default with `NetteRequestFetcher`. The fetcher converts the Nette HTTP request to a PSR-7 request
+(e.g. with the client IP address resolved by Nette from trusted proxies), so the SDK options `max_request_body_size` and `data_collection` are respected.
+The Nette request is used only if it was already created and the script handles an HTTP request (not in CLI),
+otherwise the request is created from globals (as the SDK does). The request body is read only if it is collected.
 
-The Nette request is converted to a PSR-7 request and the request data are collected by the SDK `RequestIntegration`,
-so the SDK options `max_request_body_size` and `data_collection` are respected.
+Without argument, `NetteRequestFetcher` uses the request of the active client's container (the extension binds the container to the client),
+so it works also when a container is created for every request (the SDK processes events of all clients by the `RequestIntegration` set up first in the process).
+
 Values of sensitive cookies, headers and body fields are filtered, the client IP address (`REMOTE_ADDR`) is sent only when `data_collection.user_info` is enabled (it is enabled by default).
 Proxy headers with client IP address (e.g. `X-Forwarded-For`, `X-Real-IP`) are sent regardless of `user_info`, filter them by
 `data_collection.http_headers` (see [Privacy](#privacy)) or anonymize them by `NetteSecurityIntegration(anonymizeIp: true)`.
-Additional headers can be filtered via `data_collection.http_headers`.
 
 ```neon
 sentry:
     client:
+        # Only if integrations of this extension are disabled (sentry › integrations: false)
         integrations:
-            - Contributte\Sentry\Integration\NetteHttpIntegration()
+            - Sentry\Integration\RequestIntegration(Contributte\Sentry\Integration\NetteRequestFetcher())
 
         # optionally filter custom headers
         data_collection:
             http_headers:
                 request: [mode: denyList, terms: [x-api-key]]
-```
-
-If you want to stick with the SDK integration only, you can pass the Nette request to it directly:
-
-```neon
-sentry:
-    client:
-        integrations:
-            - Sentry\Integration\RequestIntegration(Contributte\Sentry\Integration\NetteRequestFetcher(@Nette\Http\IRequest))
 ```
 
 **NetteSecurityIntegration**
@@ -252,7 +248,7 @@ sensitive values, so they are sent only for keys listed in the `identityKeys` op
 If you want to send the IP address in anonymized form (IPv4 `/24`, IPv6 `/48`, e.g. `192.168.122.1` → `192.168.122.0`),
 enable the `anonymizeIp` option. The anonymized IP address is then sent instead of the full one in every event
 (also for anonymous users), even if collecting user info is disabled. IP addresses in the request data collected by
-`RequestIntegration` or `NetteHttpIntegration` (`REMOTE_ADDR` and proxy headers like `X-Forwarded-For`, `X-Real-IP` or `Forwarded`)
+`RequestIntegration` (`REMOTE_ADDR` and proxy headers like `X-Forwarded-For`, `X-Real-IP` or `Forwarded`)
 are anonymized as well, regardless of the order of integrations (also for errors raised before the Nette HTTP request is created).
 
 ```neon
@@ -431,8 +427,9 @@ Breaking changes in this package:
   ```php
   public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
   ```
-- `NetteHttpIntegration` does not accept `options` anymore (`pii_sanitize_headers` has been removed from the SDK). Use `data_collection.http_headers` instead.
-- `NetteSecurityIntegration` sends identity data only for keys listed in `identityKeys`.
+- The default `RequestIntegration` sends the client IP address resolved by Nette (trusted proxies, `http › proxy`) instead of the raw `REMOTE_ADDR`.
+- `NetteHttpIntegration` has been removed. The default `RequestIntegration` collects the Nette request via `NetteRequestFetcher` (use `data_collection.http_headers` instead of removed `pii_sanitize_headers` option). `NetteRequestFetcher` accepts the DI container as well (the request is used only if created and not in CLI).
+- `NetteSecurityIntegration` sends identity data only for keys listed in `identityKeys`. The protected method `shouldCollectUserInfo()` has been removed (the SDK option `data_collection.user_info` is used).
 - `NetteSessionIntegration` sends only names of session sections, use `sendData: true` and `sendId: true` for the previous behavior.
 - `ExtraIntegration` does not send environment variables, use `setPreset('env')` for the previous behavior. Hostname is controlled by the `hostname` preset (previously by the `env` preset), use `setPreset('hostname', false)` to disable it.
 - `logger.captureLevels` replaces the default levels now (previously it was merged with them). List all levels you want to capture.

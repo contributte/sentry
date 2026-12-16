@@ -2,9 +2,9 @@
 
 namespace Contributte\Sentry\Integration;
 
+use Contributte\Sentry\Utils\Helpers;
 use Nette\Application\Application;
 use Nette\DI\Container;
-use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
 use Sentry\DataCollection\KeyValueDataFilter;
 use Sentry\Event;
@@ -19,10 +19,10 @@ class NetteApplicationIntegration extends BaseIntegration
 
 	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
-		$application = $this->context->getByType(Application::class, false);
+		$application = Helpers::getCreatedService($this->context, Application::class);
 
 		// There is no application
-		if (!$application instanceof Application) {
+		if ($application === null) {
 			return $event;
 		}
 
@@ -48,20 +48,7 @@ class NetteApplicationIntegration extends BaseIntegration
 				$data['flag'] = 'restored';
 			}
 
-			$event->setBreadcrumb(
-				array_merge(
-					$event->getBreadcrumbs(),
-					[
-						new Breadcrumb(
-							Breadcrumb::LEVEL_INFO,
-							Breadcrumb::TYPE_HTTP,
-							'nette_application_request',
-							sprintf('Nette Application Request #%s', $n + 1),
-							$data
-						),
-					]
-				)
-			);
+			$this->addBreadcrumb($event, 'nette_application_request', sprintf('Nette Application Request #%s', $n + 1), $data);
 		}
 
 		return $event;

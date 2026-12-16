@@ -37,3 +37,30 @@ Toolkit::test(function (): void {
 	Assert::null(IpAddress::anonymize('2001:db8::g'));
 	Assert::null(IpAddress::anonymize('fe80::1%eth0'));
 });
+
+// Node with port
+Toolkit::test(function (): void {
+	Assert::same('192.0.2.0', IpAddress::anonymizeNode('192.0.2.60:4711'));
+	Assert::same('2001:db8:cafe::', IpAddress::anonymizeNode('[2001:db8:cafe::17]:4711'));
+	Assert::same('2001:db8:cafe::', IpAddress::anonymizeNode('[2001:db8:cafe::17]'));
+	Assert::same('192.0.2.0', IpAddress::anonymizeNode('192.0.2.60'));
+	Assert::same('[Filtered]', IpAddress::anonymizeNode('unknown'));
+	Assert::same('[Filtered]', IpAddress::anonymizeNode('_hidden'));
+});
+
+// Headers
+Toolkit::test(function (): void {
+	Assert::same([
+		'X-Forwarded-For' => ['203.0.113.0, 2001:db8:85a3::, [Filtered]'],
+		'x-real-ip' => ['203.0.113.0'],
+		'Forwarded' => ['for=192.0.2.0;proto=http, for="2001:db8:cafe::", for=[Filtered]'],
+		'CF-Connecting-IP' => ['203.0.113.0'],
+		'User-Agent' => ['192.0.2.60'],
+	], IpAddress::anonymizeHeaders([
+		'X-Forwarded-For' => ['203.0.113.195, 2001:db8:85a3:8d3:1319:8a2e:370:7348, unknown'],
+		'x-real-ip' => '203.0.113.195',
+		'Forwarded' => ['for=192.0.2.60:4711;proto=http, for="[2001:db8:cafe::17]:4711", for=_hidden'],
+		'CF-Connecting-IP' => ['203.0.113.195'],
+		'User-Agent' => ['192.0.2.60'],
+	]));
+});
