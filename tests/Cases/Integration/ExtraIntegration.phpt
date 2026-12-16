@@ -28,7 +28,7 @@ Toolkit::test(function (): void {
 
 	Assert::same('1.2.3', $extra['version']);
 	Assert::match('%f% MB', $extra['memory']);
-	Assert::same(gethostname(), $extra['hostname']);
+	Assert::false(isset($extra['hostname']));
 	Assert::false(isset($extra['env']));
 });
 
@@ -46,9 +46,21 @@ Toolkit::test(function (): void {
 Toolkit::test(function (): void {
 	$integration = new ExtraIntegration([]);
 	$integration->setPreset('memory', false);
-	$integration->setPreset('hostname', false);
 
 	Assert::same([], processExtra($integration));
+});
+
+// Deprecated hostname preset
+Toolkit::test(function (): void {
+	$integration = new ExtraIntegration([]);
+
+	Assert::error(
+		static fn () => $integration->setPreset('hostname'),
+		E_USER_DEPRECATED,
+		'Preset "hostname" of ExtraIntegration is deprecated, hostname is sent by Sentry SDK as "server_name"'
+	);
+
+	Assert::same(gethostname(), processExtra($integration)['hostname']);
 });
 
 // Extra data are merged with event extra
@@ -58,7 +70,6 @@ Toolkit::test(function (): void {
 
 	$integration = new ExtraIntegration(['version' => 'new']);
 	$integration->setPreset('memory', false);
-	$integration->setPreset('hostname', false);
 
 	Assert::same(['foo' => 'bar', 'version' => 'new'], processExtra($integration, $event));
 });

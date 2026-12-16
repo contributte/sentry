@@ -12,13 +12,22 @@ use Tests\Fixtures\GoodException;
 
 require_once __DIR__ . '/../../../bootstrap.php';
 
+function createIntegration(): IgnoreErrorIntegration
+{
+	$options = ['ignore_exception_instance' => [GoodException::class]];
+
+	Assert::error(
+		static fn () => new IgnoreErrorIntegration($options),
+		E_USER_DEPRECATED,
+		'Option "ignore_exception_instance" of IgnoreErrorIntegration is deprecated, use Sentry option "ignore_exceptions" instead (it ignores subclasses and previous exceptions as well)'
+	);
+
+	return @new IgnoreErrorIntegration($options); // deprecated option
+}
+
 // not matched exception and matched event
 Toolkit::test(function (): void {
-	$integration = new IgnoreErrorIntegration([
-		'ignore_exception_instance' => [
-			GoodException::class,
-		],
-	]);
+	$integration = createIntegration();
 
 	$event = Event::createEvent();
 	$event->setMessage('foo bar');
@@ -29,11 +38,7 @@ Toolkit::test(function (): void {
 });
 
 Toolkit::test(function (): void {
-	$integration = new IgnoreErrorIntegration([
-		'ignore_exception_instance' => [
-			GoodException::class,
-		],
-	]);
+	$integration = createIntegration();
 
 	$event = Event::createEvent();
 	$event->setMessage('foo bar');

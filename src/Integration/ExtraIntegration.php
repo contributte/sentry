@@ -10,14 +10,15 @@ class ExtraIntegration extends BaseIntegration
 {
 
 	/**
-	 * Environment variables (env) may contain secrets, so they are not sent by default
+	 * Environment variables (env) may contain secrets, so they are not sent by default.
+	 * Hostname is sent by the SDK as server_name (option server_name), hostname preset is deprecated.
 	 *
 	 * @var array<string, bool>
 	 */
 	protected array $preset = [
 		'memory' => true,
 		'env' => false,
-		'hostname' => true,
+		'hostname' => false,
 	];
 
 	/**
@@ -29,6 +30,10 @@ class ExtraIntegration extends BaseIntegration
 
 	public function setPreset(string $field, bool $enable = true): void
 	{
+		if ($field === 'hostname' && $enable) {
+			trigger_error('Preset "hostname" of ExtraIntegration is deprecated, hostname is sent by Sentry SDK as "server_name"', E_USER_DEPRECATED);
+		}
+
 		$this->preset[$field] = $enable;
 	}
 
