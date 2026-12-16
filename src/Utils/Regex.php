@@ -16,14 +16,4 @@ final class Regex
 		return $ret === 1 ? $m : null;
 	}
 
-	/**
-	 * @return array<mixed>|null
-	 */
-	public static function matchAll(string $subject, string $pattern, int $flags = 0): ?array
-	{
-		$ret = preg_match_all($pattern, $subject, $m, $flags);
-
-		return $ret !== false ? $m : null;
-	}
-
 }

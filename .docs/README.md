@@ -438,6 +438,7 @@ Breaking changes in this package:
 - `logger.captureLevels` replaces the default levels now (previously it was merged with them). List all levels you want to capture.
 - `Sentry::register()` returns the created client and the client is registered as `sentry.client` service.
 - `S3Signer` computes the request date for every signature, `S3Signer::doAuthorization()` receives the date as a new argument.
+- Unused `Contributte\Sentry\Utils\Strings` class and `Regex::matchAll()` method have been removed.
 - `S3Uploader` uses 10 seconds timeout by default (previously unlimited) and fails on HTTP error status codes.
 - Invalid DSN throws `LogicalException` (SDK 5 would silently disable sending events), the same for invalid `max_request_body_size`.
 - Integrations are validated: class names have to implement `Sentry\Integration\IntegrationInterface` (checked during compilation), services are checked when the client is created, `client.integrations` has to be an array or a callable.

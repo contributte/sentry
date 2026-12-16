@@ -19,6 +19,7 @@
   ],
   "require": {
     "php": ">=8.2",
+    "ext-curl": "*",
     "sentry/sentry": "^5.0.0",
     "guzzlehttp/psr7": "^2.6.3 || ^3.0.0"
   },
@@ -33,9 +34,6 @@
     "nette/security": "^3.1.6",
     "nette/tester": "^2.4.3",
     "tracy/tracy": "^2.10.0"
-  },
-  "suggest": {
-    "ext-curl": "S3 upload"
   },
   "conflict": {
     "nette/utils": "<3.2.8",
