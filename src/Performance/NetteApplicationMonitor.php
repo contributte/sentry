@@ -7,14 +7,20 @@ use Contributte\Sentry\Exception\Runtime\PerformanceException;
 use Nette\Application\Application;
 use Nette\Application\Request;
 use Nette\Http\IRequest;
+use Nette\Http\IResponse;
+use Sentry\DataCollection\HttpUrlCollector;
+use Sentry\DataCollection\KeyValueDataFilter;
 use Sentry\SentrySdk;
-use Sentry\Tracing\TransactionContext;
+use function Sentry\continueTrace;
 use function Sentry\startTransaction;
 
 class NetteApplicationMonitor
 {
 
-	public function __construct(private IRequest $request)
+	public function __construct(
+		private IRequest $request,
+		private ?IResponse $response = null,
+	)
 	{
 	}
 
@@ -31,7 +37,11 @@ class NetteApplicationMonitor
 			throw new PerformanceException('Transaction already started');
 		}
 
-		$context = TransactionContext::fromHeaders($this->request->getHeader('sentry-trace') ?? '', '');
+		// Continue incoming trace (sentry-trace and baggage headers) and update propagation context
+		$context = continueTrace(
+			$this->request->getHeader('sentry-trace') ?? '',
+			$this->request->getHeader('baggage') ?? ''
+		);
 		$context->setOp('nette.request');
 		$context->setName(sprintf(
 			'%s %s %s',
@@ -40,14 +50,23 @@ class NetteApplicationMonitor
 			$request->getParameter('do') ?? '' // @phpstan-ignore-line
 		));
 		$context->setStartTimestamp(microtime(true));
-		$context->setTags([
-			'http.method' => $this->request->getMethod(),
-			'http.url' => $this->request->getUrl()->getAbsoluteUrl(),
-		]);
 
-		$context->setData([
-			'http.parameters' => $request->getParameters(),
-		]);
+		// URL and parameters are filtered according to the data_collection option
+		$options = SentrySdk::getClient()->getOptions();
+		$tags = ['http.method' => $this->request->getMethod()];
+		$url = HttpUrlCollector::collect($options, $this->request->getUrl()->getAbsoluteUrl());
+
+		if ($url !== null) {
+			$tags['http.url'] = $url;
+		}
+
+		$context->setTags($tags);
+
+		$parameters = (new KeyValueDataFilter($options->getDataCollection()->getUrlQueryParams()))->filterKeyValueData($request->getParameters());
+
+		if ($parameters !== null) {
+			$context->setData(['http.parameters' => $parameters]);
+		}
 
 		$scope->setSpan(startTransaction($context));
 	}
@@ -57,7 +76,18 @@ class NetteApplicationMonitor
 	 */
 	public function onShutdown(): void
 	{
-		SentrySdk::getIsolationScope()->getTransaction()?->finish();
+		$transaction = SentrySdk::getIsolationScope()->getTransaction();
+
+		if ($transaction === null) {
+			return;
+		}
+
+		// Status code allows the SDK to discard transactions by trace_ignore_status_codes option (e.g. 404)
+		if ($this->response !== null) {
+			$transaction->setHttpStatus($this->response->getCode());
+		}
+
+		$transaction->finish();
 	}
 
 	public function hook(Application $application, string $hook): void
