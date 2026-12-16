@@ -1,6 +1,5 @@
 <?php declare(strict_types = 1);
 
-use Contributte\Sentry\Integration\NetteHttpIntegration;
 use Contributte\Sentry\Integration\NetteRequestFetcher;
 use Contributte\Sentry\Integration\NetteSecurityIntegration;
 use Contributte\Tester\Toolkit;
@@ -21,6 +20,9 @@ use Tester\Assert;
 use Tests\Fixtures\ServiceContainer;
 
 require_once __DIR__ . '/../../bootstrap.php';
+
+// Script handles HTTP request (Nette request is not used in CLI)
+$_SERVER['REQUEST_METHOD'] = 'GET';
 
 const PROXY_HEADERS = [
 	'X-Forwarded-For' => '203.0.113.195, 2001:db8:85a3:8d3:1319:8a2e:370:7348, unknown',
@@ -206,24 +208,6 @@ Toolkit::test(function (): void {
 	Assert::same('https://example.com/', $event->getRequest()['url']);
 });
 
-// Anonymized IP addresses are kept when NetteHttpIntegration is processed after
-Toolkit::test(function (): void {
-	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
-	$security = new NetteSecurityIntegration($container, true);
-
-	$client = Mockery::mock(ClientBuilder::create(['default_integrations' => false])->getClient());
-	$client->shouldReceive('getIntegration')->with(NetteSecurityIntegration::class)->andReturn($security);
-	$client->shouldReceive('getIntegration')->with(NetteHttpIntegration::class)->andReturn(new NetteHttpIntegration($container));
-	$client->shouldReceive('getIntegration')->andReturn(null);
-
-	$event = $security->setup($client, Event::createEvent(), EventHint::fromArray([]));
-	$event = (new NetteHttpIntegration($container))->setup($client, $event ?? Event::createEvent(), EventHint::fromArray([]));
-	Assert::type(Event::class, $event);
-
-	assertAnonymizedRequest($event->getRequest());
-	Assert::same('192.168.122.0', $event->getUser()?->getIpAddress());
-});
-
 // Proxy headers are not changed without anonymization
 Toolkit::test(function (): void {
 	$client = createClient([], true);
@@ -245,22 +229,79 @@ Toolkit::test(function (): void {
 	Assert::same([], $event->getRequest());
 });
 
-// Anonymized IP addresses are kept when NetteHttpIntegration is processed after subclass of NetteSecurityIntegration
+// Services are not created yet
 Toolkit::test(function (): void {
-	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
-	$security = new class ($container, true) extends NetteSecurityIntegration {
+	$container = new ServiceContainer([
+		Nette\Security\UserStorage::class . '#storage' => null,
+		Nette\Http\IRequest::class . '#request' => null,
+	]);
 
-	};
-	$http = new NetteHttpIntegration($container);
+	$event = processEvent(createClient(), true, [], $container);
 
-	$client = Mockery::mock(ClientBuilder::create(['default_integrations' => false, 'integrations' => [$security, $http]])->getClient());
-	$client->shouldReceive('getIntegration')->with($security::class)->andReturn($security);
-	$client->shouldReceive('getIntegration')->with(NetteHttpIntegration::class)->andReturn($http);
-	$client->shouldReceive('getIntegration')->andReturn(null);
+	Assert::null($event->getUser());
+});
 
-	$event = $security->setup($client, Event::createEvent(), EventHint::fromArray([]));
-	$event = $http->setup($client, $event ?? Event::createEvent(), EventHint::fromArray([]));
-	Assert::type(Event::class, $event);
+// Anonymized IP address without created Nette request (IP addresses collected by RequestIntegration before)
+Toolkit::test(function (): void {
+	$container = new ServiceContainer([Nette\Http\IRequest::class . '#request' => null]);
+	$event = Event::createEvent();
+	$event->setRequest(['url' => 'https://example.com/', 'env' => ['REMOTE_ADDR' => '203.0.113.195'], 'headers' => ['X-Real-IP' => ['203.0.113.195']]]);
+	$event->setUser(UserDataBag::createFromUserIpAddress('203.0.113.195'));
 
-	assertAnonymizedRequest($event->getRequest());
+	$event = processEvent(createClient([], true), true, [], $container, $event);
+
+	Assert::same(['url' => 'https://example.com/', 'env' => ['REMOTE_ADDR' => '203.0.113.0'], 'headers' => ['X-Real-IP' => ['203.0.113.0']]], $event->getRequest());
+	Assert::same('203.0.113.0', $event->getUser()?->getIpAddress());
+});
+
+// Anonymized IP address without created Nette request (IP address from $_SERVER)
+Toolkit::test(function (): void {
+	$container = new ServiceContainer([Nette\Http\IRequest::class . '#request' => null]);
+	$_SERVER['REMOTE_ADDR'] = '203.0.113.195';
+
+	try {
+		$event = processEvent(createClient([], true), true, [], $container);
+	} finally {
+		unset($_SERVER['REMOTE_ADDR']);
+	}
+
+	Assert::same(['env' => ['REMOTE_ADDR' => '203.0.113.0']], $event->getRequest());
+	Assert::same('203.0.113.0', $event->getUser()?->getIpAddress());
+});
+
+// Request data are not pre-seeded in CLI
+Toolkit::test(function (): void {
+	unset($_SERVER['REQUEST_METHOD']);
+
+	try {
+		$event = processEvent(createClient([], true), true, [], createContainer(false, '192.168.122.1', PROXY_HEADERS));
+	} finally {
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+	}
+
+	Assert::same(['env' => ['REMOTE_ADDR' => '192.168.122.0']], $event->getRequest());
+});
+
+// Closed session is not started by the integration
+Toolkit::test(function (): void {
+	$storage = Mockery::mock(UserStorage::class);
+	$storage->shouldNotReceive('getState');
+
+	$session = Mockery::mock(Session::class);
+	$session->shouldReceive('isStarted')->andReturn(false);
+
+	$event = processEvent(createClient(), false, [], new ServiceContainer(['storage' => $storage, 'session' => $session]));
+
+	Assert::null($event->getUser());
+	Mockery::close();
+});
+
+// IP address resolved by Nette replaces the proxy IP address collected by other integration
+Toolkit::test(function (): void {
+	$event = Event::createEvent();
+	$event->setRequest(['env' => ['REMOTE_ADDR' => '10.0.0.1']]);
+
+	$event = processEvent(createClient(), true, [], createContainer(false, '203.0.113.195'), $event);
+
+	Assert::same(['env' => ['REMOTE_ADDR' => '203.0.113.0']], $event->getRequest());
 });

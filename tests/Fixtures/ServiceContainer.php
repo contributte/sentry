@@ -30,6 +30,14 @@ class ServiceContainer extends Container
 		));
 	}
 
+	/**
+	 * @return list<string>
+	 */
+	public function findAutowired(string $type, bool $preferredOnly = false): array
+	{
+		return $this->findByType($type);
+	}
+
 	public function isCreated(string $name): bool
 	{
 		return ($this->services[$name] ?? null) !== null;

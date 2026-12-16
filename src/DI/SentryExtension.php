@@ -4,6 +4,7 @@ namespace Contributte\Sentry\DI;
 
 use Contributte\Sentry\Integration\ExtraIntegration;
 use Contributte\Sentry\Integration\NetteApplicationIntegration;
+use Contributte\Sentry\Integration\NetteRequestFetcher;
 use Contributte\Sentry\Integration\NetteSecurityIntegration;
 use Contributte\Sentry\Integration\NetteSessionIntegration;
 use Contributte\Sentry\Sentry;
@@ -59,32 +60,10 @@ class SentryExtension extends CompilerExtension
 	{
 		$config = $this->getConfig();
 
-		if ($config->enable === true) {
-			$this->loadSentryConfiguration();
+		if (!$config->enable) {
+			return;
 		}
-	}
 
-	public function beforeCompile(): void
-	{
-		$config = $this->getConfig();
-
-		if ($config->enable === true) {
-			$this->beforeSentryCompile();
-		}
-	}
-
-	public function afterCompile(ClassType $class): void
-	{
-		$config = $this->getConfig();
-
-		if ($config->enable === true) {
-			$this->afterSentryCompile($class);
-		}
-	}
-
-	private function loadSentryConfiguration(): void
-	{
-		$config = $this->getConfig();
 		$builder = $this->getContainerBuilder();
 
 		$builder->addDefinition($this->prefix('multiLogger'))
@@ -102,6 +81,8 @@ class SentryExtension extends CompilerExtension
 				'client' => $this->buildClientOptions(),
 				'clientBuilder' => $this->buildClientBuilderOptions(),
 			]])
+			// NetteRequestFetcher uses Nette HTTP request of the container of the active client
+			->addSetup([NetteRequestFetcher::class, 'bindContainer'], ['@self', '@container'])
 			->setAutowired(false);
 
 		if ($config->logger->captureLevels !== null) {
@@ -109,19 +90,34 @@ class SentryExtension extends CompilerExtension
 		}
 	}
 
-	private function beforeSentryCompile(): void
+	public function beforeCompile(): void
 	{
-		$builder = $this->getContainerBuilder();
+		if (!$this->getConfig()->enable) {
+			return;
+		}
 
+		$builder = $this->getContainerBuilder();
 		$tracyLogger = $this->findTracyLogger();
 
-		// Disable autowiring for Tracy logger
+		// MultiLogger replaces Tracy logger (Sentry logger + Tracy logger)
 		$builder->getDefinition($tracyLogger)->setAutowired(false);
 
-		$def = $builder->getDefinition($this->prefix('multiLogger'));
-		assert($def instanceof ServiceDefinition);
-		$def->addSetup('addLogger', [$this->prefix('@sentryLogger')])
+		$multiLogger = $builder->getDefinition($this->prefix('multiLogger'));
+		assert($multiLogger instanceof ServiceDefinition);
+		$multiLogger
+			->addSetup('addLogger', [$this->prefix('@sentryLogger')])
 			->addSetup('addLogger', ['@' . $tracyLogger]);
+	}
+
+	public function afterCompile(ClassType $class): void
+	{
+		if (!$this->getConfig()->enable) {
+			return;
+		}
+
+		$initialize = $class->getMethod('initialize');
+		$initialize->addBody('$this->getService(?);', [$this->prefix('client')]);
+		$initialize->addBody(Debugger::class . '::setLogger($this->getService(?));', [$this->prefix('multiLogger')]);
 	}
 
 	/**
@@ -150,13 +146,6 @@ class SentryExtension extends CompilerExtension
 		}
 
 		return array_values($loggers)[0];
-	}
-
-	private function afterSentryCompile(ClassType $class): void
-	{
-		$initialize = $class->getMethod('initialize');
-		$initialize->addBody('$this->getService(?);', [$this->prefix('client')]);
-		$initialize->addBody(Debugger::class . '::setLogger($this->getService(?));', [$this->prefix('multiLogger')]);
 	}
 
 	/**
@@ -190,25 +179,7 @@ class SentryExtension extends CompilerExtension
 		}
 
 		if ($config->integrations) {
-			$integrations = array_merge(
-				$integrations,
-				[
-					// Sentry
-					new Statement(EnvironmentIntegration::class),
-					new Statement(ErrorListenerIntegration::class),
-					new Statement(ExceptionListenerIntegration::class),
-					new Statement(FatalErrorListenerIntegration::class),
-					new Statement(FrameContextifierIntegration::class, [null]),
-					new Statement(ModulesIntegration::class),
-					new Statement(RequestIntegration::class, [null]),
-					new Statement(TransactionIntegration::class),
-					// Nette
-					new Statement(NetteApplicationIntegration::class),
-					new Statement(NetteSecurityIntegration::class),
-					new Statement(NetteSessionIntegration::class),
-					new Statement(ExtraIntegration::class, [[]]),
-				]
-			);
+			$integrations = [...$integrations, ...$this->getDefaultIntegrations()];
 		}
 
 		if ($integrations !== [] || array_key_exists('integrations', $client)) {
@@ -216,6 +187,31 @@ class SentryExtension extends CompilerExtension
 		}
 
 		return $client;
+	}
+
+	/**
+	 * Integrations of this extension, user integrations of the same class take precedence (the SDK keeps the first one)
+	 *
+	 * @return Statement[]
+	 */
+	private function getDefaultIntegrations(): array
+	{
+		return [
+			// Sentry
+			new Statement(EnvironmentIntegration::class),
+			new Statement(ErrorListenerIntegration::class),
+			new Statement(ExceptionListenerIntegration::class),
+			new Statement(FatalErrorListenerIntegration::class),
+			new Statement(FrameContextifierIntegration::class, [null]),
+			new Statement(ModulesIntegration::class),
+			new Statement(RequestIntegration::class, [new Statement(NetteRequestFetcher::class)]),
+			new Statement(TransactionIntegration::class),
+			// Nette
+			new Statement(NetteApplicationIntegration::class),
+			new Statement(NetteSecurityIntegration::class),
+			new Statement(NetteSessionIntegration::class),
+			new Statement(ExtraIntegration::class, [[]]),
+		];
 	}
 
 	/**

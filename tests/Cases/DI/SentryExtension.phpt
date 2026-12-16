@@ -4,7 +4,7 @@ use Contributte\Sentry\DI\SentryExtension;
 use Contributte\Sentry\Exception\LogicalException;
 use Contributte\Sentry\Integration\ExtraIntegration;
 use Contributte\Sentry\Integration\NetteApplicationIntegration;
-use Contributte\Sentry\Integration\NetteHttpIntegration;
+use Contributte\Sentry\Integration\NetteRequestFetcher;
 use Contributte\Sentry\Integration\NetteSecurityIntegration;
 use Contributte\Sentry\Integration\NetteSessionIntegration;
 use Contributte\Sentry\Tracy\MultiLogger;
@@ -131,6 +131,12 @@ Toolkit::test(function (): void {
 		NetteSessionIntegration::class,
 		ExtraIntegration::class,
 	], $integrations);
+
+	// Default RequestIntegration uses Nette request (lazily, only if created)
+	$fetcher = readProperty(SentrySdk::getClient()->getIntegration(RequestIntegration::class), 'requestFetcher');
+	Assert::type(NetteRequestFetcher::class, $fetcher);
+	Assert::null(readProperty($fetcher, 'source')); // container of the active client
+	Assert::same($container, (new ReflectionProperty(NetteRequestFetcher::class, 'containers'))->getValue()[SentrySdk::getClient()]->get());
 });
 
 // Enable is string
@@ -264,7 +270,6 @@ Toolkit::test(function (): void {
 					client:
 						dsn: "https://fakefakefake@fakefake.ingest.sentry.io/12345678"
 						integrations:
-							- Contributte\Sentry\Integration\NetteHttpIntegration()
 							- Contributte\Sentry\Integration\NetteSecurityIntegration(anonymizeIp: true)
 							- Sentry\Integration\RequestIntegration(Contributte\Sentry\Integration\NetteRequestFetcher(@Nette\Http\IRequest))
 			'));
@@ -274,10 +279,9 @@ Toolkit::test(function (): void {
 	call_user_func([$container, 'initialize']);
 
 	$integrations = SentrySdk::getClient()->getOptions()->getIntegrations();
-	Assert::count(3, $integrations);
-	Assert::type(NetteHttpIntegration::class, $integrations[0]);
-	Assert::type(NetteSecurityIntegration::class, $integrations[1]);
-	Assert::type(RequestIntegration::class, $integrations[2]);
+	Assert::count(2, $integrations);
+	Assert::type(NetteSecurityIntegration::class, $integrations[0]);
+	Assert::type(RequestIntegration::class, $integrations[1]);
 });
 
 // Disabled by default
@@ -537,7 +541,7 @@ Toolkit::test(function (): void {
 	Assert::same($container->getService('extraIntegration'), $integrations[1]);
 
 	$fetcher = readProperty($integrations[2], 'requestFetcher');
-	Assert::same($container->getService('http.request'), readProperty($fetcher, 'httpRequest'));
+	Assert::same($container->getService('http.request'), readProperty($fetcher, 'source'));
 });
 
 // Service references in client options (callables)

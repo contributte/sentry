@@ -7,6 +7,7 @@ use Psr\Log\LoggerInterface;
 use Sentry\ClientBuilder;
 use Sentry\ClientInterface;
 use Sentry\Integration\IntegrationInterface;
+use Sentry\Options;
 use Sentry\SentrySdk;
 use Sentry\Serializer\RepresentationSerializerInterface;
 use Sentry\Transport\TransportInterface;
@@ -28,64 +29,33 @@ class Sentry
 	 */
 	public static function register(array $config): ClientInterface
 	{
-		if (!isset($config['client']) || $config['client'] === []) {
-			throw new LogicalException('Missing Sentry client config');
-		}
+		$options = $config['client'] ?? [];
+		$clientBuilder = $config['clientBuilder'] ?? [];
 
-		if (($config['client']['dsn'] ?? null) === null) {
-			throw new LogicalException('Missing Sentry DSN config');
-		}
+		self::validateConfig($options);
 
-		$options = $config['client'];
-
-		// Sentry SDK ignores invalid options silently, invalid integrations would disable all of them
-		$integrations = $options['integrations'] ?? [];
-
-		if (is_array($integrations)) {
-			foreach ($integrations as $key => $integration) {
-				if (!$integration instanceof IntegrationInterface) {
-					throw new LogicalException(sprintf('Sentry integration "%s" must implement %s, %s given', $key, IntegrationInterface::class, get_debug_type($integration)));
-				}
-			}
-		} elseif (!is_callable($integrations)) {
-			throw new LogicalException(sprintf('Sentry integrations must be an array or a callable, %s given', get_debug_type($integrations)));
-		}
-
-		if (($config['clientBuilder']['logger'] ?? null) !== null) {
-			$options['logger'] = $config['clientBuilder']['logger'];
+		if (isset($clientBuilder['logger'])) {
+			$options['logger'] = $clientBuilder['logger'];
 		}
 
 		$builder = ClientBuilder::create($options);
 
-		// Sentry SDK ignores invalid DSN silently, so no events would be sent (empty DSN or false disables sending intentionally)
-		if (is_string($options['dsn']) && $options['dsn'] !== '' && $builder->getOptions()->getDsn() === null) {
-			throw new LogicalException('Invalid Sentry DSN config');
+		self::validateOptions($options, $builder->getOptions());
+
+		if (isset($clientBuilder['representationSerializer'])) {
+			$builder->setRepresentationSerializer($clientBuilder['representationSerializer']);
 		}
 
-		// Sentry SDK 5 ignores invalid value silently and collects request bodies ("none" was renamed to "never")
-		$maxRequestBodySize = $options['max_request_body_size'] ?? null;
-
-		if ($maxRequestBodySize !== null && $builder->getOptions()->getMaxRequestBodySize() !== $maxRequestBodySize) {
-			throw new LogicalException(sprintf(
-				'Invalid Sentry option "max_request_body_size", expected one of "never", "small", "medium", "always"%s',
-				$maxRequestBodySize === 'none' ? ' ("none" has been renamed to "never" in Sentry SDK 5)' : ''
-			));
+		if (isset($clientBuilder['sdkIdentifier'])) {
+			$builder->setSdkIdentifier($clientBuilder['sdkIdentifier']);
 		}
 
-		if (($config['clientBuilder']['representationSerializer'] ?? null) !== null) {
-			$builder->setRepresentationSerializer($config['clientBuilder']['representationSerializer']);
+		if (isset($clientBuilder['sdkVersion'])) {
+			$builder->setSdkVersion($clientBuilder['sdkVersion']);
 		}
 
-		if (($config['clientBuilder']['sdkIdentifier'] ?? null) !== null) {
-			$builder->setSdkIdentifier($config['clientBuilder']['sdkIdentifier']);
-		}
-
-		if (($config['clientBuilder']['sdkVersion'] ?? null) !== null) {
-			$builder->setSdkVersion($config['clientBuilder']['sdkVersion']);
-		}
-
-		if (($config['clientBuilder']['transport'] ?? null) !== null) {
-			$builder->setTransport($config['clientBuilder']['transport']);
+		if (isset($clientBuilder['transport'])) {
+			$builder->setTransport($clientBuilder['transport']);
 		}
 
 		$client = $builder->getClient();
@@ -94,6 +64,66 @@ class Sentry
 		SentrySdk::init($client);
 
 		return $client;
+	}
+
+	/**
+	 * @param array<string, mixed> $options
+	 */
+	private static function validateConfig(array $options): void
+	{
+		if ($options === []) {
+			throw new LogicalException('Missing Sentry client config');
+		}
+
+		if (($options['dsn'] ?? null) === null) {
+			throw new LogicalException('Missing Sentry DSN config');
+		}
+
+		self::validateIntegrations($options['integrations'] ?? []);
+	}
+
+	/**
+	 * Sentry SDK ignores invalid integrations silently, an invalid one would disable all of them
+	 */
+	private static function validateIntegrations(mixed $integrations): void
+	{
+		// List is checked first, it may look like a callable (e.g. [Foo::class, 'bar'])
+		if (is_array($integrations)) {
+			foreach ($integrations as $key => $integration) {
+				if (!$integration instanceof IntegrationInterface) {
+					throw new LogicalException(sprintf('Sentry integration "%s" must implement %s, %s given', $key, IntegrationInterface::class, get_debug_type($integration)));
+				}
+			}
+
+			return;
+		}
+
+		if (!is_callable($integrations)) {
+			throw new LogicalException(sprintf('Sentry integrations must be an array or a callable, %s given', get_debug_type($integrations)));
+		}
+	}
+
+	/**
+	 * Sentry SDK 5 ignores invalid options silently, these ones would change the behavior significantly
+	 *
+	 * @param array<string, mixed> $options
+	 */
+	private static function validateOptions(array $options, Options $resolved): void
+	{
+		// No events would be sent (empty DSN or false disables sending intentionally)
+		if (is_string($options['dsn']) && $options['dsn'] !== '' && $resolved->getDsn() === null) {
+			throw new LogicalException('Invalid Sentry DSN config');
+		}
+
+		// Request bodies would be collected ("none" was renamed to "never")
+		$maxRequestBodySize = $options['max_request_body_size'] ?? null;
+
+		if ($maxRequestBodySize !== null && $resolved->getMaxRequestBodySize() !== $maxRequestBodySize) {
+			throw new LogicalException(sprintf(
+				'Invalid Sentry option "max_request_body_size", expected one of "never", "small", "medium", "always"%s',
+				$maxRequestBodySize === 'none' ? ' ("none" has been renamed to "never" in Sentry SDK 5)' : ''
+			));
+		}
 	}
 
 }

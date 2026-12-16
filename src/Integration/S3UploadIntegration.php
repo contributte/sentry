@@ -20,7 +20,12 @@ class S3UploadIntegration extends BaseIntegration
 
 	public function setup(ClientInterface $client, Event $event, EventHint $hint): ?Event
 	{
-		$uploader = $this->context->getByType(S3Uploader::class, false);
+		// Uploader is created on demand (it is not used before an error occurs)
+		try {
+			$uploader = $this->context->getByType(S3Uploader::class, false);
+		} catch (Throwable) {
+			return $event;
+		}
 
 		// Required services are missing
 		if (!$uploader instanceof S3Uploader) {

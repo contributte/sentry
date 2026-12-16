@@ -2,6 +2,7 @@
 
 namespace Contributte\Sentry\Integration;
 
+use Contributte\Sentry\Utils\Helpers;
 use Contributte\Sentry\Utils\IpAddress;
 use Nette\DI\Container;
 use Nette\Http\IRequest;
@@ -18,9 +19,6 @@ use Sentry\UserDataBag;
 
 class NetteSecurityIntegration extends BaseIntegration
 {
-
-	// Headers, which may contain client IP address
-	protected const IP_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'client-ip', 'x-client-ip', 'true-client-ip', 'cf-connecting-ip'];
 
 	/**
 	 * @param bool $anonymizeIp Send anonymized IP address (IPv4 /24, IPv6 /48) instead of the full one,
@@ -41,166 +39,140 @@ class NetteSecurityIntegration extends BaseIntegration
 			$this->anonymizeEventIpAddress($event, $client);
 		}
 
-		$storage = $this->context->getByType(UserStorage::class, false);
+		$identity = $this->getIdentity();
 
-		// There is no user storage
-		if (!$storage instanceof UserStorage) {
-			return $event;
+		if ($identity !== null) {
+			$event->setUser($this->createUser($identity, $client->getOptions()->getDataCollection()->shouldCollectUserInfo()));
 		}
-
-		$session = $this->context->getByType(Session::class, false);
-
-		// There is no session
-		if (!$session instanceof Session) {
-			return $event;
-		}
-
-		// Closed session
-		if (!$session->isStarted()) {
-			return $event;
-		}
-
-		$state = $storage->getState();
-
-		// There is no user logged in
-		if (!$state[0]) {
-			return $event;
-		}
-
-		$identity = $state[1];
-
-		// Anonymous user
-		if (!($identity instanceof IIdentity)) {
-			return $event;
-		}
-
-		$collectUserInfo = $client->getOptions()->getDataCollection()->shouldCollectUserInfo();
-
-		/** @var array<string, mixed> $identityData */
-		$identityData = $identity->getData();
-		$identityRoles = $identity->getRoles();
-		$identityId = $identity->getId();
-
-		$bag = new UserDataBag(
-			(string) $identityId,
-			$collectUserInfo && is_string($identityData['email'] ?? null) ? $identityData['email'] : null,
-			$this->getIpAddress($collectUserInfo),
-			$collectUserInfo && is_string($identityData['username'] ?? null) ? $identityData['username'] : null
-		);
-
-		$bag->setMetadata('Roles', implode(',', $identityRoles));
-
-		if ($collectUserInfo && $this->identityKeys !== []) {
-			$bag->setMetadata('Identity', array_intersect_key($identityData, array_flip($this->identityKeys)));
-		}
-
-		$event->setUser($bag);
 
 		return $event;
 	}
 
-	public function isAnonymizeIp(): bool
+	/**
+	 * Identity of the logged user, the session is not started by this integration
+	 */
+	protected function getIdentity(): ?IIdentity
 	{
-		return $this->anonymizeIp;
+		$storage = Helpers::getCreatedService($this->context, UserStorage::class);
+		$session = Helpers::getCreatedService($this->context, Session::class);
+
+		if ($storage === null || $session === null || !$session->isStarted()) {
+			return null;
+		}
+
+		[$authenticated, $identity] = $storage->getState();
+
+		return $authenticated && $identity instanceof IIdentity ? $identity : null;
+	}
+
+	protected function createUser(IIdentity $identity, bool $collectUserInfo): UserDataBag
+	{
+		/** @var array<string, mixed> $data */
+		$data = $identity->getData();
+
+		$user = new UserDataBag(
+			(string) $identity->getId(),
+			$collectUserInfo && is_string($data['email'] ?? null) ? $data['email'] : null,
+			$this->getIpAddress($collectUserInfo),
+			$collectUserInfo && is_string($data['username'] ?? null) ? $data['username'] : null
+		);
+
+		$user->setMetadata('Roles', implode(',', $identity->getRoles()));
+
+		if ($collectUserInfo && $this->identityKeys !== []) {
+			$user->setMetadata('Identity', array_intersect_key($data, array_flip($this->identityKeys)));
+		}
+
+		return $user;
 	}
 
 	/**
-	 * Replaces IP addresses collected by other integrations (RequestIntegration, NetteHttpIntegration) by anonymized ones,
-	 * including proxy headers (e.g. X-Forwarded-For). If the request is not collected yet, the anonymized data are set
-	 * in advance, so they are not overwritten by integrations processed later.
+	 * Replaces IP addresses in the event (user, request collected by RequestIntegration including proxy headers)
+	 * by anonymized ones
 	 */
-	public function anonymizeEventIpAddress(Event $event, ClientInterface $client): void
+	protected function anonymizeEventIpAddress(Event $event, ClientInterface $client): void
 	{
 		$ipAddress = $this->getIpAddress(false);
-		$httpRequest = $this->context->getByType(IRequest::class, false);
-		$collectsRequest = self::findIntegration($client, RequestIntegration::class) !== null
-			|| self::findIntegration($client, NetteHttpIntegration::class) !== null;
-
-		$request = $event->getRequest();
-
-		if (is_array($request['headers'] ?? null)) {
-			$request['headers'] = $this->anonymizeHeaders($request['headers']);
-		} elseif ($collectsRequest && $httpRequest instanceof IRequest) {
-			$headers = HttpHeaderCollector::collect(
-				$client->getOptions(),
-				HttpMessageType::incomingRequest(),
-				array_map(static fn (string $value): array => [$value], $httpRequest->getHeaders())
-			);
-
-			if ($headers !== null) {
-				$request['headers'] = $this->anonymizeHeaders($headers);
-			}
-		}
-
-		if ($ipAddress !== null && (isset($request['env']) || $collectsRequest)) {
-			$env = is_array($request['env'] ?? null) ? $request['env'] : [];
-			$env['REMOTE_ADDR'] = $ipAddress;
-			$request['env'] = $env;
-		}
-
-		$event->setRequest($request);
-
-		if ($ipAddress === null) {
-			return;
-		}
+		$event->setRequest($this->anonymizeRequest($event->getRequest(), $ipAddress, $client));
 
 		$user = $event->getUser();
+		$userIpAddress = $user?->getIpAddress();
 
-		if ($user === null) {
-			$event->setUser(UserDataBag::createFromUserIpAddress($ipAddress));
-		} else {
+		// IP address collected by other integration (anonymizing an already anonymized address keeps it)
+		if ($ipAddress === null && $userIpAddress !== null) {
+			$ipAddress = IpAddress::anonymize($userIpAddress);
+		}
+
+		if ($user !== null) {
 			$user->setIpAddress($ipAddress);
+		} elseif ($ipAddress !== null) {
+			$event->setUser(UserDataBag::createFromUserIpAddress($ipAddress));
 		}
 	}
 
 	/**
-	 * @param array<mixed> $headers
+	 * If the request is not collected yet, the anonymized data are set in advance,
+	 * RequestIntegration processed later keeps them
+	 *
+	 * @param array<string, mixed> $request
+	 * @return array<string, mixed>
+	 */
+	protected function anonymizeRequest(array $request, ?string $ipAddress, ClientInterface $client): array
+	{
+		$collectsRequest = $client->getIntegration(RequestIntegration::class) !== null;
+
+		if (!is_array($request['headers'] ?? null) && $collectsRequest) {
+			$headers = $this->collectHeaders($client);
+
+			if ($headers !== null) {
+				$request['headers'] = $headers;
+			}
+		}
+
+		if (is_array($request['headers'] ?? null)) {
+			$request['headers'] = IpAddress::anonymizeHeaders($request['headers']);
+		}
+
+		if (isset($request['env']) || $collectsRequest) {
+			$env = $this->anonymizeEnv(is_array($request['env'] ?? null) ? $request['env'] : [], $ipAddress);
+
+			if ($env !== []) {
+				$request['env'] = $env;
+			}
+		}
+
+		return $request;
+	}
+
+	/**
+	 * @param array<mixed> $env
 	 * @return array<mixed>
 	 */
-	protected function anonymizeHeaders(array $headers): array
+	protected function anonymizeEnv(array $env, ?string $ipAddress): array
 	{
-		foreach ($headers as $key => $values) {
-			$name = strtolower((string) $key);
-
-			if (!in_array($name, self::IP_HEADERS, true)) {
-				continue;
-			}
-
-			$headers[$key] = array_map(
-				fn (mixed $value): mixed => is_string($value) ? $this->anonymizeHeaderValue($name, $value) : $value,
-				is_array($values) ? $values : [$values]
-			);
+		if ($ipAddress !== null) {
+			// IP address resolved by Nette (e.g. client behind trusted proxy) replaces the collected one
+			$env['REMOTE_ADDR'] = $ipAddress;
+		} elseif (is_string($env['REMOTE_ADDR'] ?? null)) {
+			// IP address collected by other integration, which is not known to this integration
+			$env['REMOTE_ADDR'] = IpAddress::anonymizeNode($env['REMOTE_ADDR']);
 		}
 
-		return $headers;
+		return $env;
 	}
 
-	protected function anonymizeHeaderValue(string $name, string $value): string
+	/**
+	 * Headers as collected by RequestIntegration
+	 *
+	 * @return array<string, string[]>|null
+	 */
+	protected function collectHeaders(ClientInterface $client): ?array
 	{
-		// Forwarded: for=192.0.2.60;proto=http, for="[2001:db8:cafe::17]:4711"
-		if ($name === 'forwarded') {
-			return (string) preg_replace_callback(
-				'#(for=)("?)([^;,"]*)\2#i',
-				fn (array $m): string => $m[1] . $m[2] . $this->anonymizeHeaderIpAddress($m[3]) . $m[2],
-				$value
-			);
-		}
+		$httpRequest = (new NetteRequestFetcher($this->context))->fetchRequest();
 
-		// X-Forwarded-For: 203.0.113.195, 70.41.3.18
-		return implode(', ', array_map(
-			fn (string $ip): string => $this->anonymizeHeaderIpAddress(trim($ip)),
-			explode(',', $value)
-		));
-	}
-
-	protected function anonymizeHeaderIpAddress(string $ipAddress): string
-	{
-		// Strip port ([2001:db8::1]:4711, 192.0.2.60:4711)
-		if (preg_match('#^\[(.+)\](?::\d+)?$#', $ipAddress, $m) === 1 || preg_match('#^([\d.]+):\d+$#', $ipAddress, $m) === 1) {
-			$ipAddress = $m[1];
-		}
-
-		return IpAddress::anonymize($ipAddress) ?? '[Filtered]';
+		return $httpRequest !== null
+			? HttpHeaderCollector::collect($client->getOptions(), HttpMessageType::incomingRequest(), $httpRequest->getHeaders())
+			: null;
 	}
 
 	protected function getIpAddress(bool $collectUserInfo): ?string
@@ -209,8 +181,11 @@ class NetteSecurityIntegration extends BaseIntegration
 			return null;
 		}
 
-		$httpRequest = $this->context->getByType(IRequest::class, false);
-		$ipAddress = $httpRequest instanceof IRequest ? $httpRequest->getRemoteAddress() : null;
+		$httpRequest = Helpers::getCreatedService($this->context, IRequest::class);
+		$ipAddress = $httpRequest !== null
+			? $httpRequest->getRemoteAddress()
+			// Nette HTTP request is not created yet (e.g. error during application bootstrap)
+			: (is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : null);
 
 		if ($ipAddress === null) {
 			return null;
