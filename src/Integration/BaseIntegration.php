@@ -30,4 +30,37 @@ abstract class BaseIntegration implements IntegrationInterface
 		});
 	}
 
+	/**
+	 * Returns integration of given type installed in the client, including subclasses
+	 * (Client::getIntegration() looks up the exact class only)
+	 *
+	 * @template T of IntegrationInterface
+	 * @param class-string<T> $type
+	 * @return T|null
+	 */
+	protected static function findIntegration(ClientInterface $client, string $type): ?IntegrationInterface
+	{
+		$integration = $client->getIntegration($type);
+
+		if ($integration instanceof $type) {
+			return $integration;
+		}
+
+		$integrations = $client->getOptions()->getIntegrations();
+
+		if (!is_array($integrations)) {
+			return null;
+		}
+
+		foreach ($integrations as $item) {
+			if ($item instanceof $type) {
+				$integration = $client->getIntegration($item::class);
+
+				return $integration instanceof $type ? $integration : null;
+			}
+		}
+
+		return null;
+	}
+
 }

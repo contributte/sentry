@@ -6,6 +6,7 @@ use Nette\Application\Application;
 use Nette\DI\Container;
 use Sentry\Breadcrumb;
 use Sentry\ClientInterface;
+use Sentry\DataCollection\KeyValueDataFilter;
 use Sentry\Event;
 use Sentry\EventHint;
 
@@ -25,12 +26,20 @@ class NetteApplicationIntegration extends BaseIntegration
 			return $event;
 		}
 
+		// Parameters come from URL (route and query), so they are filtered like URL query parameters
+		$filter = new KeyValueDataFilter($client->getOptions()->getDataCollection()->getUrlQueryParams());
+
 		foreach ($application->getRequests() as $n => $request) {
 			$data = [
 				'method' => $request->getMethod(),
 				'presenter' => $request->getPresenterName(),
-				'params' => $request->getParameters(),
 			];
+
+			$params = $filter->filterKeyValueData($request->getParameters());
+
+			if ($params !== null) {
+				$data['params'] = $params;
+			}
 
 			// Request::Varying and Request::Restored are not available in nette/application 3.1
 			if ($request->hasFlag('varying')) {

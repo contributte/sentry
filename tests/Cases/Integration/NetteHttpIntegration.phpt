@@ -2,14 +2,13 @@
 
 use Contributte\Sentry\Integration\NetteHttpIntegration;
 use Contributte\Tester\Toolkit;
-use Nette\DI\Container;
-use Nette\Http\IRequest;
 use Nette\Http\Request;
 use Nette\Http\UrlScript;
 use Sentry\ClientBuilder;
 use Sentry\Event;
 use Sentry\EventHint;
 use Tester\Assert;
+use Tests\Fixtures\ServiceContainer;
 
 require_once __DIR__ . '/../../bootstrap.php';
 
@@ -38,10 +37,9 @@ function processRequest(array $clientOptions): array
 		$rawBody
 	);
 
-	$container = Mockery::mock(Container::class);
-	$container->shouldReceive('getByType')
-		->with(IRequest::class, false)
-		->andReturn($httpRequest);
+	$container = new ServiceContainer([
+		'IRequest' => $httpRequest,
+	]);
 
 	$client = ClientBuilder::create($clientOptions + ['default_integrations' => false])->getClient();
 	$event = Event::createEvent();
@@ -94,10 +92,9 @@ Toolkit::test(function (): void {
 
 // No http request
 Toolkit::test(function (): void {
-	$container = Mockery::mock(Container::class);
-	$container->shouldReceive('getByType')
-		->with(IRequest::class, false)
-		->andReturn(null);
+	$container = new ServiceContainer([
+		'IRequest' => null,
+	]);
 
 	$client = ClientBuilder::create(['default_integrations' => false])->getClient();
 	$event = Event::createEvent();

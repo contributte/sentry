@@ -1,5 +1,7 @@
 <?php declare(strict_types = 1);
 
+use Contributte\Sentry\Integration\NetteHttpIntegration;
+use Contributte\Sentry\Integration\NetteRequestFetcher;
 use Contributte\Sentry\Integration\NetteSecurityIntegration;
 use Contributte\Tester\Toolkit;
 use Nette\DI\Container;
@@ -10,58 +12,118 @@ use Nette\Http\UrlScript;
 use Nette\Security\SimpleIdentity;
 use Nette\Security\UserStorage;
 use Sentry\ClientBuilder;
+use Sentry\ClientInterface;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\Integration\RequestIntegration;
 use Sentry\UserDataBag;
 use Tester\Assert;
+use Tests\Fixtures\ServiceContainer;
 
 require_once __DIR__ . '/../../bootstrap.php';
 
+const PROXY_HEADERS = [
+	'X-Forwarded-For' => '203.0.113.195, 2001:db8:85a3:8d3:1319:8a2e:370:7348, unknown',
+	'X-Real-IP' => '203.0.113.195',
+	'Forwarded' => 'for=192.0.2.60:4711;proto=http, for="[2001:db8:cafe::17]:4711", for=_hidden',
+];
+
 /**
- * @param array<string, mixed> $clientOptions
+ * @param array<string, string> $headers
  */
-function processUser(array $clientOptions, bool $anonymizeIp = false, string $remoteAddress = '192.168.122.1'): UserDataBag
+function createContainer(bool $loggedIn = true, string $remoteAddress = '192.168.122.1', array $headers = []): Container
 {
 	$identity = new SimpleIdentity(42, ['admin', 'user'], [
 		'username' => 'john',
 		'email' => 'john@example.com',
 		'phone' => '+420123456789',
+		'password' => '$2y$10$hash',
 	]);
 
 	$storage = Mockery::mock(UserStorage::class);
 	$storage->shouldReceive('getState')
-		->andReturn([true, $identity, null]);
+		->andReturn($loggedIn ? [true, $identity, null] : [false, null, null]);
 
 	$session = Mockery::mock(Session::class);
 	$session->shouldReceive('isStarted')
 		->andReturn(true);
 
-	$httpRequest = new Request(new UrlScript('https://example.com/'), remoteAddress: $remoteAddress);
+	$httpRequest = new Request(new UrlScript('https://example.com/'), headers: $headers, remoteAddress: $remoteAddress);
 
-	$container = Mockery::mock(Container::class);
-	$container->shouldReceive('getByType')
-		->with(UserStorage::class, false)
-		->andReturn($storage);
-	$container->shouldReceive('getByType')
-		->with(Session::class, false)
-		->andReturn($session);
-	$container->shouldReceive('getByType')
-		->with(IRequest::class, false)
-		->andReturn($httpRequest);
+	return new ServiceContainer([
+		'storage' => $storage,
+		'session' => $session,
+		'request' => $httpRequest,
+	]);
+}
 
+/**
+ * @param array<string, mixed> $clientOptions
+ */
+function createClient(array $clientOptions = [], bool $requestIntegration = false): ClientInterface
+{
 	$client = ClientBuilder::create($clientOptions + ['default_integrations' => false])->getClient();
 
-	$integration = new NetteSecurityIntegration($container, $anonymizeIp);
-	$event = $integration->setup($client, Event::createEvent(), EventHint::fromArray([]));
+	if (!$requestIntegration) {
+		return $client;
+	}
+
+	// Client with RequestIntegration installed
+	$client = Mockery::mock($client);
+	$client->shouldReceive('getIntegration')
+		->with(RequestIntegration::class)
+		->andReturn(new RequestIntegration());
+	$client->shouldReceive('getIntegration')
+		->andReturn(null);
+
+	return $client;
+}
+
+/**
+ * @param string[] $identityKeys
+ */
+function processEvent(ClientInterface $client, bool $anonymizeIp = false, array $identityKeys = [], ?Container $container = null, ?Event $event = null): Event
+{
+	$integration = new NetteSecurityIntegration($container ?? createContainer(), $anonymizeIp, $identityKeys);
+	$event = $integration->setup($client, $event ?? Event::createEvent(), EventHint::fromArray([]));
 	Assert::type(Event::class, $event);
 
-	$user = $event->getUser();
+	return $event;
+}
+
+/**
+ * @param array<string, mixed> $clientOptions
+ * @param string[] $identityKeys
+ */
+function processUser(array $clientOptions, bool $anonymizeIp = false, array $identityKeys = [], string $remoteAddress = '192.168.122.1'): UserDataBag
+{
+	$user = processEvent(createClient($clientOptions), $anonymizeIp, $identityKeys, createContainer(true, $remoteAddress))->getUser();
 	Assert::type(UserDataBag::class, $user);
 
 	return $user;
 }
 
-// Default options (user info is collected)
+/**
+ * Runs SDK RequestIntegration processing with Nette request
+ */
+function processRequest(Event $event, Container $container, ClientInterface $client): void
+{
+	$integration = new RequestIntegration(new NetteRequestFetcher($container->getByType(IRequest::class)));
+	(new ReflectionMethod($integration, 'processEvent'))->invoke($integration, $event, $client->getOptions());
+}
+
+/**
+ * @param array<string, mixed> $request
+ */
+function assertAnonymizedRequest(array $request): void
+{
+	Assert::same(['REMOTE_ADDR' => '192.168.122.0'], $request['env']);
+	Assert::same(['203.0.113.0, 2001:db8:85a3::, [Filtered]'], $request['headers']['x-forwarded-for']);
+	Assert::same(['203.0.113.0'], $request['headers']['x-real-ip']);
+	Assert::same(['for=192.0.2.0;proto=http, for="2001:db8:cafe::", for=[Filtered]'], $request['headers']['forwarded']);
+}
+
+// Default options (user info is collected, identity data are not)
 Toolkit::test(function (): void {
 	$user = processUser([]);
 
@@ -69,12 +131,21 @@ Toolkit::test(function (): void {
 	Assert::same('john', $user->getUsername());
 	Assert::same('john@example.com', $user->getEmail());
 	Assert::same('192.168.122.1', $user->getIpAddress());
-	Assert::same('admin,user', $user->getMetadata()['Roles']);
-	Assert::same([
-		'username' => 'john',
-		'email' => 'john@example.com',
-		'phone' => '+420123456789',
-	], $user->getMetadata()['Identity']);
+	Assert::same(['Roles' => 'admin,user'], $user->getMetadata());
+});
+
+// Allowed identity keys
+Toolkit::test(function (): void {
+	$user = processUser([], identityKeys: ['phone', 'missing']);
+
+	Assert::same(['phone' => '+420123456789'], $user->getMetadata()['Identity']);
+});
+
+// Allowed identity keys without user info
+Toolkit::test(function (): void {
+	$user = processUser(['data_collection' => ['user_info' => false]], identityKeys: ['phone']);
+
+	Assert::false(isset($user->getMetadata()['Identity']));
 });
 
 // User info disabled
@@ -82,7 +153,7 @@ Toolkit::test(function (): void {
 	$user = processUser(['data_collection' => ['user_info' => false]]);
 
 	Assert::same('42', $user->getId());
-	Assert::same('john', $user->getUsername());
+	Assert::null($user->getUsername());
 	Assert::null($user->getEmail());
 	Assert::null($user->getIpAddress());
 	Assert::same(['Roles' => 'admin,user'], $user->getMetadata());
@@ -90,17 +161,106 @@ Toolkit::test(function (): void {
 
 // Anonymized IP address without user info
 Toolkit::test(function (): void {
-	$user = processUser(['data_collection' => ['user_info' => false]], true);
+	$event = processEvent(createClient(['data_collection' => ['user_info' => false]]), true);
 
-	Assert::null($user->getEmail());
-	Assert::same('192.168.122.0', $user->getIpAddress());
-	Assert::false(isset($user->getMetadata()['Identity']));
+	Assert::null($event->getUser()?->getEmail());
+	Assert::same('192.168.122.0', $event->getUser()?->getIpAddress());
+	Assert::same([], $event->getRequest()); // request is not collected by any integration
 });
 
 // Anonymized IP address with user info
 Toolkit::test(function (): void {
-	$user = processUser([], true, '2001:db8:85a3:8d3:1319:8a2e:370:7348');
+	$user = processUser([], true, [], '2001:db8:85a3:8d3:1319:8a2e:370:7348');
 
 	Assert::same('john@example.com', $user->getEmail());
 	Assert::same('2001:db8:85a3::', $user->getIpAddress());
+});
+
+// Anonymized IP address replaces IP addresses collected by RequestIntegration before
+Toolkit::test(function (): void {
+	$client = createClient([], true);
+	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
+	$event = Event::createEvent();
+	processRequest($event, $container, $client);
+	Assert::same('192.168.122.1', $event->getRequest()['env']['REMOTE_ADDR']);
+	Assert::same(['203.0.113.195'], $event->getRequest()['headers']['x-real-ip']);
+
+	$event = processEvent($client, true, [], $container, $event);
+
+	assertAnonymizedRequest($event->getRequest());
+	Assert::same('192.168.122.0', $event->getUser()?->getIpAddress());
+	Assert::same('https://example.com/', $event->getRequest()['url']);
+});
+
+// Anonymized IP addresses are kept when RequestIntegration is processed after (anonymous user)
+Toolkit::test(function (): void {
+	$client = createClient([], true);
+	$container = createContainer(false, '192.168.122.1', PROXY_HEADERS);
+	$event = processEvent($client, true, [], $container);
+
+	processRequest($event, $container, $client);
+
+	assertAnonymizedRequest($event->getRequest());
+	Assert::same('192.168.122.0', $event->getUser()?->getIpAddress());
+	Assert::null($event->getUser()?->getId());
+	Assert::same('https://example.com/', $event->getRequest()['url']);
+});
+
+// Anonymized IP addresses are kept when NetteHttpIntegration is processed after
+Toolkit::test(function (): void {
+	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
+	$security = new NetteSecurityIntegration($container, true);
+
+	$client = Mockery::mock(ClientBuilder::create(['default_integrations' => false])->getClient());
+	$client->shouldReceive('getIntegration')->with(NetteSecurityIntegration::class)->andReturn($security);
+	$client->shouldReceive('getIntegration')->with(NetteHttpIntegration::class)->andReturn(new NetteHttpIntegration($container));
+	$client->shouldReceive('getIntegration')->andReturn(null);
+
+	$event = $security->setup($client, Event::createEvent(), EventHint::fromArray([]));
+	$event = (new NetteHttpIntegration($container))->setup($client, $event ?? Event::createEvent(), EventHint::fromArray([]));
+	Assert::type(Event::class, $event);
+
+	assertAnonymizedRequest($event->getRequest());
+	Assert::same('192.168.122.0', $event->getUser()?->getIpAddress());
+});
+
+// Proxy headers are not changed without anonymization
+Toolkit::test(function (): void {
+	$client = createClient([], true);
+	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
+	$event = Event::createEvent();
+	processRequest($event, $container, $client);
+
+	$event = processEvent($client, false, [], $container, $event);
+
+	Assert::same(['203.0.113.195'], $event->getRequest()['headers']['x-real-ip']);
+	Assert::same(['REMOTE_ADDR' => '192.168.122.1'], $event->getRequest()['env']);
+});
+
+// Anonymous user without anonymization
+Toolkit::test(function (): void {
+	$event = processEvent(createClient(), false, [], createContainer(false));
+
+	Assert::null($event->getUser());
+	Assert::same([], $event->getRequest());
+});
+
+// Anonymized IP addresses are kept when NetteHttpIntegration is processed after subclass of NetteSecurityIntegration
+Toolkit::test(function (): void {
+	$container = createContainer(true, '192.168.122.1', PROXY_HEADERS);
+	$security = new class ($container, true) extends NetteSecurityIntegration {
+
+	};
+	$http = new NetteHttpIntegration($container);
+
+	$client = Mockery::mock(ClientBuilder::create(['default_integrations' => false, 'integrations' => [$security, $http]])->getClient());
+	$client->shouldReceive('getIntegration')->with($security::class)->andReturn($security);
+	$client->shouldReceive('getIntegration')->with(NetteHttpIntegration::class)->andReturn($http);
+	$client->shouldReceive('getIntegration')->andReturn(null);
+
+	$event = $security->setup($client, Event::createEvent(), EventHint::fromArray([]));
+	$event = $http->setup($client, $event ?? Event::createEvent(), EventHint::fromArray([]));
+	Assert::type(Event::class, $event);
+
+	assertAnonymizedRequest($event->getRequest());
 });
