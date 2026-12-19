@@ -30,6 +30,8 @@ composer require contributte/sentry
 
 For details on how to use this package, check out our [documentation](.docs).
 
+Upgrading from an older version? See the [upgrade guide](UPGRADE.md).
+
 ## Versions
 
 | State       | Version | Branch   | Sentry SDK | Nette | PHP     |
