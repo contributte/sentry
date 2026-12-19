@@ -45,8 +45,21 @@ class SentryExtension extends CompilerExtension
 	{
 		return Expect::structure([
 			'enable' => Expect::bool()->before(fn ($s): mixed => is_scalar($s) ? filter_var($s, FILTER_VALIDATE_BOOLEAN) : $s)->default(false),
-			'client' => Expect::array()->default([]),
-			'clientBuilder' => Expect::array()->default([]),
+			'client' => Expect::structure([
+				// List of integrations or callable, which filters SDK default integrations, e.g. Closure::fromCallable([@filter, integrations])
+				'integrations' => Expect::anyOf(
+					Expect::arrayOf(Helpers::expectService(IntegrationInterface::class)),
+					Expect::type(Statement::class),
+					Expect::type(Reference::class),
+				),
+			])->otherItems()->skipDefaults()->castTo('array'),
+			'clientBuilder' => Expect::structure([
+				'representationSerializer' => Helpers::expectService(RepresentationSerializerInterface::class),
+				'logger' => Helpers::expectService(LoggerInterface::class),
+				'sdkIdentifier' => Expect::string(),
+				'sdkVersion' => Expect::string(),
+				'transport' => Helpers::expectService(TransportInterface::class),
+			])->skipDefaults()->castTo('array'),
 			'integrations' => Expect::bool()->default(true),
 			'logger' => Expect::structure([
 				'captureMessages' => Expect::bool()->default(true),
@@ -65,6 +78,38 @@ class SentryExtension extends CompilerExtension
 		}
 
 		$builder = $this->getContainerBuilder();
+		$client = $config->client;
+
+		if ($config->integrations) {
+			$integrations = $client['integrations'] ?? [];
+
+			if (!is_array($integrations)) {
+				throw new InvalidConfigurationException(sprintf(
+					"The item '%s › client › integrations' can be a callable only if default integrations are disabled ('%s › integrations: false').",
+					$this->name,
+					$this->name
+				));
+			}
+
+			// User integrations of the same class take precedence (the SDK keeps the first one)
+			$client['integrations'] = [
+				...$integrations,
+				// Sentry
+				new Statement(EnvironmentIntegration::class),
+				new Statement(ErrorListenerIntegration::class),
+				new Statement(ExceptionListenerIntegration::class),
+				new Statement(FatalErrorListenerIntegration::class),
+				new Statement(FrameContextifierIntegration::class, [null]),
+				new Statement(ModulesIntegration::class),
+				new Statement(RequestIntegration::class, [new Statement(NetteRequestFetcher::class)]),
+				new Statement(TransactionIntegration::class),
+				// Nette
+				new Statement(NetteApplicationIntegration::class),
+				new Statement(NetteSecurityIntegration::class),
+				new Statement(NetteSessionIntegration::class),
+				new Statement(ExtraIntegration::class, [[]]),
+			];
+		}
 
 		$builder->addDefinition($this->prefix('multiLogger'))
 			->setFactory(MultiLogger::class);
@@ -76,11 +121,7 @@ class SentryExtension extends CompilerExtension
 
 		$builder->addDefinition($this->prefix('client'))
 			->setType(ClientInterface::class)
-			->setFactory([Sentry::class, 'register'], [
-		[
-				'client' => $this->buildClientOptions(),
-				'clientBuilder' => $this->buildClientBuilderOptions(),
-			]])
+			->setFactory([Sentry::class, 'register'], [['client' => $client, 'clientBuilder' => $config->clientBuilder]])
 			// NetteRequestFetcher uses Nette HTTP request of the container of the active client
 			->addSetup([NetteRequestFetcher::class, 'bindContainer'], ['@self', '@container'])
 			->setAutowired(false);
@@ -146,135 +187,6 @@ class SentryExtension extends CompilerExtension
 		}
 
 		return array_values($loggers)[0];
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	private function buildClientOptions(): array
-	{
-		$config = $this->getConfig();
-		$client = $config->client;
-		$integrations = $client['integrations'] ?? [];
-
-		// Callable, which filters SDK default integrations, e.g. Closure::fromCallable([@filter, integrations])
-		if ($integrations instanceof Statement || $integrations instanceof Reference) {
-			if ($config->integrations) {
-				throw new InvalidConfigurationException(sprintf(
-					"The item '%s › client › integrations' can be a callable only if default integrations are disabled ('%s › integrations: false').",
-					$this->name,
-					$this->name
-				));
-			}
-
-			return $client;
-		}
-
-		if (!is_array($integrations)) {
-			throw new InvalidConfigurationException(sprintf("The item '%s › client › integrations' expects to be array or callable.", $this->name));
-		}
-
-		foreach ($integrations as $key => $integration) {
-			$integrations[$key] = $this->toStatement($integration, sprintf('client › integrations › %s', $key), IntegrationInterface::class);
-		}
-
-		if ($config->integrations) {
-			$integrations = [...$integrations, ...$this->getDefaultIntegrations()];
-		}
-
-		if ($integrations !== [] || array_key_exists('integrations', $client)) {
-			$client['integrations'] = $integrations;
-		}
-
-		return $client;
-	}
-
-	/**
-	 * Integrations of this extension, user integrations of the same class take precedence (the SDK keeps the first one)
-	 *
-	 * @return Statement[]
-	 */
-	private function getDefaultIntegrations(): array
-	{
-		return [
-			// Sentry
-			new Statement(EnvironmentIntegration::class),
-			new Statement(ErrorListenerIntegration::class),
-			new Statement(ExceptionListenerIntegration::class),
-			new Statement(FatalErrorListenerIntegration::class),
-			new Statement(FrameContextifierIntegration::class, [null]),
-			new Statement(ModulesIntegration::class),
-			new Statement(RequestIntegration::class, [new Statement(NetteRequestFetcher::class)]),
-			new Statement(TransactionIntegration::class),
-			// Nette
-			new Statement(NetteApplicationIntegration::class),
-			new Statement(NetteSecurityIntegration::class),
-			new Statement(NetteSessionIntegration::class),
-			new Statement(ExtraIntegration::class, [[]]),
-		];
-	}
-
-	/**
-	 * @return array<string, mixed>
-	 */
-	private function buildClientBuilderOptions(): array
-	{
-		$clientBuilder = $this->getConfig()->clientBuilder;
-
-		$types = [
-			'representationSerializer' => RepresentationSerializerInterface::class,
-			'logger' => LoggerInterface::class,
-			'transport' => TransportInterface::class,
-		];
-
-		foreach ($types as $key => $type) {
-			if (isset($clientBuilder[$key])) {
-				$clientBuilder[$key] = $this->toStatement($clientBuilder[$key], sprintf('clientBuilder › %s', $key), $type);
-			}
-		}
-
-		return $clientBuilder;
-	}
-
-	/**
-	 * Converts class name (Foo) to statement, service references (@foo) and statements (Foo(bar))
-	 * are kept as they are and resolved by the DI container
-	 *
-	 * @param class-string $type
-	 */
-	private function toStatement(mixed $value, string $path, string $type): Statement|Reference|string
-	{
-		$class = $value instanceof Statement ? $value->getEntity() : $value;
-
-		// Class name is known at compile time, service type is checked at runtime by Sentry::register() or ClientBuilder
-		if (is_string($class) && !str_starts_with($class, '@') && class_exists($class) && !is_a($class, $type, true)) {
-			throw new InvalidConfigurationException(sprintf(
-				"The item '%s › %s' expects to be %s, '%s' given.",
-				$this->name,
-				$path,
-				$type,
-				$class
-			));
-		}
-
-		if ($value instanceof Statement || $value instanceof Reference) {
-			return $value;
-		}
-
-		if (is_string($value) && str_starts_with($value, '@')) {
-			return $value;
-		}
-
-		if (is_string($value) && class_exists($value)) {
-			return new Statement($value);
-		}
-
-		throw new InvalidConfigurationException(sprintf(
-			"The item '%s › %s' expects to be class name, service reference or statement, %s given.",
-			$this->name,
-			$path,
-			is_string($value) ? sprintf("'%s'", $value) : get_debug_type($value)
-		));
 	}
 
 }

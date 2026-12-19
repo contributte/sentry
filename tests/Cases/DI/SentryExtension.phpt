@@ -662,7 +662,7 @@ Toolkit::test(function (): void {
 				->build();
 		},
 		InvalidConfigurationException::class,
-		"The item 'sentry › client › integrations › 0' expects to be class name, service reference or statement, 'Foo\\NotExistingIntegration' given."
+		"The item 'sentry › client › integrations › 0' expects to be class name, service reference or statement, 'Foo\\NotExistingIntegration' given."
 	);
 });
 
@@ -685,7 +685,7 @@ Toolkit::test(function (): void {
 				->build();
 		},
 		InvalidConfigurationException::class,
-		"The item 'sentry › client › integrations' expects to be array or callable."
+		"The item 'sentry › client › integrations' expects to be array|Nette\\DI\\Definitions\\Statement|Nette\\DI\\Definitions\\Reference, 'foo' given."
 	);
 });
 
@@ -733,7 +733,7 @@ Toolkit::test(function (): void {
 				->build();
 		},
 		InvalidConfigurationException::class,
-		"The item 'sentry › client › integrations › 0' expects to be Sentry\\Integration\\IntegrationInterface, 'stdClass' given."
+		"The item 'sentry › client › integrations › 0' expects to be Sentry\\Integration\\IntegrationInterface, 'stdClass' given."
 	);
 });
 
@@ -784,7 +784,31 @@ Toolkit::test(function (): void {
 				->build();
 		},
 		InvalidConfigurationException::class,
-		"The item 'sentry › clientBuilder › transport' expects to be Sentry\\Transport\\TransportInterface, 'Tests\\Fixtures\\DummyRepresentationSerializer' given."
+		"The item 'sentry › clientBuilder › transport' expects to be Sentry\\Transport\\TransportInterface, 'Tests\\Fixtures\\DummyRepresentationSerializer' given."
+	);
+});
+
+// Unknown client builder option
+Toolkit::test(function (): void {
+	Assert::exception(
+		static function (): void {
+			ContainerBuilder::of()
+				->withCompiler(function (Compiler $compiler): void {
+					$compiler->addExtension('tracy', new TracyExtension());
+					$compiler->addExtension('sentry', new SentryExtension());
+					$compiler->addConfig(Neonkit::load('
+				sentry:
+					enable: true
+					client:
+						dsn: "https://fakefakefake@fakefake.ingest.sentry.io/12345678"
+					clientBuilder:
+						transports: Tests\Fixtures\DummyTransport
+			'));
+				})
+				->build();
+		},
+		InvalidConfigurationException::class,
+		"Unexpected item 'sentry › clientBuilder › transports', did you mean 'transport'?"
 	);
 });
 
