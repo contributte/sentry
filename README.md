@@ -36,8 +36,8 @@ Upgrading from an older version? See the [upgrade guide](UPGRADE.md).
 
 | State       | Version | Branch   | Sentry SDK | Nette | PHP     |
 |-------------|---------|----------|------------|-------|---------|
-| dev         | `^0.6`  | `master` | `^5.0`     | 3.2+  | `>=8.2` |
-| stable      | `^0.5`  | `master` | `^4.6`     | 3.1+  | `>=8.2` |
+| dev         | `^0.7`  | `master` | `^5.0`     | 3.2+  | `>=8.2` |
+| stable      | `^0.6`  | `master` | `^5.0`     | 3.2+  | `>=8.2` |
 
 ## Development
 
