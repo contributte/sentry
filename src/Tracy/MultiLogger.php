@@ -18,13 +18,20 @@ class MultiLogger implements ILogger
 	/**
 	 * @param mixed $value
 	 * @param string $level
+	 * @return mixed First result of the loggers (Tracy logger returns path to the bluescreen file)
 	 * @phpcsSuppress SlevomatCodingStandard.TypeHints.ParameterTypeHint.MissingNativeTypeHint
+	 * @phpcsSuppress SlevomatCodingStandard.TypeHints.ReturnTypeHint.MissingNativeTypeHint
 	 */
-	public function log($value, $level = self::INFO): void
+	public function log($value, $level = self::INFO)
 	{
+		$result = null;
+
 		foreach ($this->loggers as $logger) {
-			$logger->log($value, $level);
+			$loggerResult = $logger->log($value, $level);
+			$result ??= $loggerResult;
 		}
+
+		return $result;
 	}
 
 }
