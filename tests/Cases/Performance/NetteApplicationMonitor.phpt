@@ -52,6 +52,24 @@ Toolkit::test(function (): void {
 	Assert::notNull($transaction->getEndTimestamp());
 });
 
+// Transaction name, parameters may be missing or arrays (e.g. ?do[]=foo)
+$parametersByName = [
+	['Front:Home detail comments-delete', ['action' => 'detail', 'do' => 'comments-delete']],
+	['Front:Home unknown delete', ['do' => 'delete']],
+	['Front:Home unknown ', []],
+	['Front:Home detail ', ['action' => 'detail', 'do' => ['foo']]],
+	['Front:Home unknown delete', ['action' => ['foo'], 'do' => 'delete']],
+	['Front:Home unknown ', ['action' => ['foo'], 'do' => ['foo']]],
+];
+
+foreach ($parametersByName as [$name, $parameters]) {
+	Toolkit::test(function () use ($name, $parameters): void {
+		createMonitor()->onRequest(createApplication(), new Request('Front:Home', 'GET', $parameters));
+
+		Assert::same($name, SentrySdk::getIsolationScope()->getTransaction()?->getName());
+	});
+}
+
 // Incoming trace is continued (sentry-trace and baggage headers)
 Toolkit::test(function (): void {
 	$monitor = createMonitor([

@@ -43,11 +43,14 @@ class NetteApplicationMonitor
 			$this->request->getHeader('baggage') ?? ''
 		);
 		$context->setOp('nette.request');
+		// Parameters come from URL, so they may be arrays (e.g. ?do[]=foo)
+		$action = $request->getParameter('action');
+		$signal = $request->getParameter('do');
 		$context->setName(sprintf(
 			'%s %s %s',
 			$request->getPresenterName(),
-			$request->getParameter('action') ?? 'unknown', // @phpstan-ignore-line
-			$request->getParameter('do') ?? '' // @phpstan-ignore-line
+			is_string($action) ? $action : 'unknown',
+			is_string($signal) ? $signal : ''
 		));
 		$context->setStartTimestamp(microtime(true));
 
