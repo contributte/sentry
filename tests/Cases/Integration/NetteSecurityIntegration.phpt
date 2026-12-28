@@ -8,8 +8,10 @@ use Nette\Http\IRequest;
 use Nette\Http\Request;
 use Nette\Http\Session;
 use Nette\Http\UrlScript;
+use Nette\Security\IIdentity;
 use Nette\Security\SimpleIdentity;
 use Nette\Security\UserStorage;
+use Nette\SmartObject;
 use Sentry\ClientBuilder;
 use Sentry\ClientInterface;
 use Sentry\Event;
@@ -227,6 +229,74 @@ Toolkit::test(function (): void {
 
 	Assert::null($event->getUser());
 	Assert::same([], $event->getRequest());
+});
+
+// Custom identity, getData() is not declared by IIdentity
+Toolkit::test(function (): void {
+	$withoutData = new class implements IIdentity {
+
+		// Defines __call()
+		use SmartObject;
+
+		public function getId(): int
+		{
+			return 42;
+		}
+
+		/**
+		 * @return string[]
+		 */
+		public function getRoles(): array
+		{
+			return ['admin'];
+		}
+
+	};
+	$withData = new class implements IIdentity {
+
+		public function getId(): int
+		{
+			return 43;
+		}
+
+		/**
+		 * @return string[]
+		 */
+		public function getRoles(): array
+		{
+			return ['user'];
+		}
+
+		/**
+		 * @return array<string, string>
+		 */
+		public function getData(): array
+		{
+			return ['email' => 'jane@example.com', 'phone' => '+420123456789', 'password' => '$2y$10$hash'];
+		}
+
+	};
+
+	$getUser = static function (IIdentity $identity): ?UserDataBag {
+		$storage = Mockery::mock(UserStorage::class);
+		$storage->shouldReceive('getState')->andReturn([true, $identity, null]);
+
+		$session = Mockery::mock(Session::class);
+		$session->shouldReceive('isStarted')->andReturn(true);
+
+		return processEvent(createClient(), false, ['phone'], new ServiceContainer(['storage' => $storage, 'session' => $session]))->getUser();
+	};
+
+	$user = $getUser($withoutData);
+	Assert::same('42', $user?->getId());
+	Assert::null($user?->getEmail());
+	Assert::same(['Roles' => 'admin', 'Identity' => []], $user?->getMetadata());
+
+	$user = $getUser($withData);
+	Assert::same('43', $user?->getId());
+	Assert::same('jane@example.com', $user?->getEmail());
+	Assert::null($user?->getUsername());
+	Assert::same(['Roles' => 'user', 'Identity' => ['phone' => '+420123456789']], $user?->getMetadata());
 });
 
 // Services are not created yet
