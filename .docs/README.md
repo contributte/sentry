@@ -156,6 +156,9 @@ sentry:
 Without the argument, the autowired logger is the `MultiLogger`, which sends SDK messages (with levels from `logger.captureLevels`)
 to Sentry as well. Messages logged by the SDK while an event is being sent are never sent to Sentry again (to avoid infinite recursion).
 
+PHP errors (e.g. warnings) are captured by the SDK `ErrorListenerIntegration` with a stack trace, so the message logged by Tracy for the same error
+is not sent to Sentry. It is sent only if the error is not captured by the integration (e.g. it is not registered or `error_types` exclude the error).
+
 See more about configuration under key `sentry` in [official documentation](https://docs.sentry.io/platforms/php/).
 
 ## Privacy
