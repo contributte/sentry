@@ -6,6 +6,7 @@ use GuzzleHttp\Psr7\ServerRequest;
 use Nette\Http\FileUpload;
 use Nette\Http\IRequest;
 use Nette\Http\Request;
+use Nette\Http\Url;
 use Nette\Http\UrlScript;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Message\UploadedFileInterface;
@@ -131,6 +132,37 @@ Toolkit::test(function (): void {
 
 	// SDK fetcher returns no request in CLI
 	Assert::null((new NetteRequestFetcher(new ServiceContainer([IRequest::class . '#request' => null])))->fetchRequest());
+});
+
+// Request which is not valid in PSR-7 does not drop the event
+Toolkit::test(function (): void {
+	$requests = [
+		[new Request(new UrlScript('https://example.com/'), headers: ['X-Custom' => "foo\x7fbar"]), false],
+		[new Request(new UrlScript((new Url('https://example.com/'))->setPort(99999))), false],
+		[new Request(new UrlScript('https://example.com/'), headers: ['X-Custom' => 'foo bar']), true],
+	];
+
+	foreach ($requests as [$httpRequest, $valid]) {
+		$transport = new DummyTransport();
+		SentrySdk::init(ClientBuilder::create([
+			'dsn' => 'https://fakefakefake@fakefake.ingest.sentry.io/12345678',
+			'default_integrations' => false,
+			'integrations' => [new RequestIntegration(new NetteRequestFetcher())],
+		])->setTransport($transport)->getClient());
+		NetteRequestFetcher::bindContainer(SentrySdk::getClient(), $container = new ServiceContainer(['request' => $httpRequest]));
+		$_SERVER['REQUEST_METHOD'] = 'GET';
+
+		try {
+			captureMessage('test');
+		} finally {
+			unset($_SERVER['REQUEST_METHOD']);
+		}
+
+		Assert::count(1, $transport->events);
+		Assert::same('test', $transport->events[0]->getMessage());
+		Assert::same($valid ? 'https://example.com/' : null, $transport->events[0]->getRequest()['url'] ?? null);
+		Assert::same($valid, (new NetteRequestFetcher($httpRequest))->fetchRequest() !== null);
+	}
 });
 
 // Raw body is read only when it is accessed

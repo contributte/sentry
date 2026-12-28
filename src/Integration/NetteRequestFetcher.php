@@ -6,6 +6,7 @@ use Contributte\Sentry\Utils\Helpers;
 use Contributte\Sentry\Utils\LazyStream;
 use GuzzleHttp\Psr7\ServerRequest;
 use GuzzleHttp\Psr7\UploadedFile;
+use InvalidArgumentException;
 use Nette\DI\Container;
 use Nette\Http\FileUpload;
 use Nette\Http\IRequest;
@@ -69,6 +70,16 @@ class NetteRequestFetcher implements RequestFetcherInterface
 			return $this->fetchGlobalRequest();
 		}
 
+		try {
+			return $this->convertRequest($httpRequest);
+		} catch (InvalidArgumentException) {
+			// Request is not valid in PSR-7 (e.g. control character in a header), the SDK would drop the whole event
+			return null;
+		}
+	}
+
+	protected function convertRequest(IRequest $httpRequest): ServerRequestInterface
+	{
 		$serverParams = $_SERVER;
 		$remoteAddress = $httpRequest->getRemoteAddress();
 
