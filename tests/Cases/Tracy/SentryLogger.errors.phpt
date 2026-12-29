@@ -161,6 +161,17 @@ Toolkit::test(function (): void {
 	Assert::count(2, $transport->events);
 });
 
+// PHP errors converted to exceptions and logged only by the user are not captured by the SDK error handler
+Toolkit::test(function (): void {
+	$transport = createTransport();
+
+	for ($i = 1; $i <= 3; $i++) {
+		Debugger::log(new ErrorException(sprintf('Item %d is not valid', $i), 0, E_USER_WARNING), ILogger::ERROR);
+	}
+
+	Assert::same(['Item 1 is not valid', 'Item 2 is not valid', 'Item 3 is not valid'], describeEvents($transport));
+});
+
 // Several PHP errors in a row, every one is captured once
 Toolkit::test(function (): void {
 	$transport = createTransport();
