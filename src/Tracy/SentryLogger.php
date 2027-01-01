@@ -6,8 +6,11 @@ use Contributte\Sentry\Utils\Helpers;
 use ErrorException;
 use Sentry\Event;
 use Sentry\EventHint;
+use Sentry\Exception\FatalErrorException;
+use Sentry\ExceptionMechanism;
 use Sentry\SentrySdk;
 use Throwable;
+use Tracy\Debugger;
 use Tracy\Helpers as TracyHelpers;
 use Tracy\ILogger;
 use function Sentry\captureException;
@@ -37,6 +40,9 @@ class SentryLogger implements ILogger
 	/** @var array{int, string, int}|null Severity, file and line of the last PHP error captured by the SDK error handler */
 	private static ?array $capturedError = null;
 
+	/** @var array{int, string, int}|null Severity, file and line of the fatal error sent by this logger */
+	private static ?array $loggedError = null;
+
 	public function __construct()
 	{
 		if (self::$errorProcessorRegistered) {
@@ -44,9 +50,16 @@ class SentryLogger implements ILogger
 		}
 
 		self::$errorProcessorRegistered = true;
-		SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event, EventHint $hint): Event {
+		SentrySdk::getGlobalScope()->addEventProcessor(static function (Event $event, EventHint $hint): ?Event {
 			if (!self::$capturing && $hint->exception instanceof ErrorException) {
-				self::$capturedError = self::identifyError($hint->exception);
+				$error = self::identifyError($hint->exception);
+
+				// Shutdown handler of Tracy is usually registered first, so it has already logged the fatal error
+				if ($hint->exception instanceof FatalErrorException && $error === self::$loggedError) {
+					return null;
+				}
+
+				self::$capturedError = $error;
 			}
 
 			return $event;
@@ -81,7 +94,7 @@ class SentryLogger implements ILogger
 
 		try {
 			if ($value instanceof Throwable) {
-				captureException($value);
+				$this->captureThrowable($value);
 			} elseif (
 				is_string($value)
 				&& $this->captureMessages
@@ -100,6 +113,36 @@ class SentryLogger implements ILogger
 	private static function identifyError(ErrorException $error): array
 	{
 		return [$error->getSeverity(), $error->getFile(), $error->getLine()];
+	}
+
+	private function captureThrowable(Throwable $exception): void
+	{
+		if (!$exception instanceof ErrorException || !$this->isCalledByShutdownHandler()) {
+			captureException($exception);
+
+			return;
+		}
+
+		// Fatal error is not handled by the application, the same as if it is captured by the SDK
+		$hint = EventHint::fromArray(['mechanism' => new ExceptionMechanism(ExceptionMechanism::TYPE_GENERIC, false)]);
+
+		if (captureException($exception, $hint) !== null) {
+			self::$loggedError = self::identifyError($exception);
+		}
+	}
+
+	/**
+	 * error_get_last() cannot be used, Tracy may trigger silenced warnings before it logs the fatal error
+	 */
+	private function isCalledByShutdownHandler(): bool
+	{
+		foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
+			if ($frame['function'] === 'shutdownHandler' && ($frame['class'] ?? null) === Debugger::class) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	/**
