@@ -33,7 +33,15 @@ class NetteApplicationMonitor
 
 		$scope = SentrySdk::getIsolationScope();
 
-		if ($scope->getTransaction() !== null) {
+		$transaction = $scope->getTransaction();
+
+		// Transaction of the previous request is already finished in long-running processes
+		if ($transaction !== null && $transaction->getEndTimestamp() === null) {
+			// Forwarded request may have any method (e.g. Presenter::restoreRequest()), it is a part of the running transaction
+			if (count($application->getRequests()) > 1) {
+				return;
+			}
+
 			throw new PerformanceException('Transaction already started');
 		}
 

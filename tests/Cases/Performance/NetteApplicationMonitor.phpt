@@ -5,9 +5,15 @@ use Contributte\Sentry\Exception\Runtime\PerformanceException;
 use Contributte\Sentry\Performance\NetteApplicationMonitor;
 use Contributte\Tester\Toolkit;
 use Nette\Application\Application;
+use Nette\Application\IPresenter;
+use Nette\Application\IPresenterFactory;
 use Nette\Application\Request;
+use Nette\Application\Responses\ForwardResponse;
+use Nette\Application\Responses\TextResponse;
+use Nette\Application\Routers\SimpleRouter;
 use Nette\Http\IResponse;
 use Nette\Http\Request as HttpRequest;
+use Nette\Http\Response as HttpResponse;
 use Nette\Http\UrlScript;
 use Sentry\ClientBuilder;
 use Sentry\SentrySdk;
@@ -196,4 +202,36 @@ Toolkit::test(function (): void {
 	Assert::notNull($transaction);
 	Assert::false(isset($transaction->getData()['http.parameters']));
 	Assert::same('https://example.com/foo', $transaction->getTags()['http.url']);
+});
+
+// Requests forwarded with any method (e.g. by Presenter::restoreRequest()) are parts of the running transaction
+Toolkit::test(function (): void {
+	$forwarded = new Request('Front:Order', 'POST', flags: [Request::RESTORED => true]);
+	$signPresenter = Mockery::mock(IPresenter::class);
+	$signPresenter->shouldReceive('run')->andReturn(new ForwardResponse($forwarded));
+	$presenter = Mockery::mock(IPresenter::class);
+	$presenter->shouldReceive('run')->andReturn(new TextResponse(''));
+	$presenterFactory = Mockery::mock(IPresenterFactory::class);
+	$presenterFactory->shouldReceive('createPresenter')->with('Front:Sign')->andReturn($signPresenter);
+	$presenterFactory->shouldReceive('createPresenter')->andReturn($presenter);
+
+	$application = new Application(
+		$presenterFactory,
+		new SimpleRouter(),
+		new HttpRequest(new UrlScript('https://example.com/')),
+		new HttpResponse()
+	);
+	$monitor = createMonitor();
+	$monitor->hook($application, 'onRequest');
+	$application->processRequest(new Request('Front:Sign', 'POST', ['action' => 'in']));
+
+	Assert::count(2, $application->getRequests());
+	$transaction = SentrySdk::getIsolationScope()->getTransaction();
+	Assert::same('Front:Sign in ', $transaction?->getName());
+
+	// Another request in a long-running process
+	$monitor->onShutdown();
+	$application->processRequest(new Request('Front:Home', 'GET'));
+	Assert::notSame($transaction, SentrySdk::getIsolationScope()->getTransaction());
+	Assert::same('Front:Home unknown ', SentrySdk::getIsolationScope()->getTransaction()?->getName());
 });
