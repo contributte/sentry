@@ -18,6 +18,7 @@ class Sentry
 	/**
 	 * @param array{
 	 *     client?: array<string, mixed>,
+	 *     defaultIntegrations?: list<IntegrationInterface>,
 	 *     clientBuilder?: array{
 	 *        representationSerializer?: RepresentationSerializerInterface,
 	 *        logger?: LoggerInterface,
@@ -31,6 +32,12 @@ class Sentry
 	{
 		$options = $config['client'] ?? [];
 		$clientBuilder = $config['clientBuilder'] ?? [];
+
+		if (isset($config['defaultIntegrations'])) {
+			/** @var array<IntegrationInterface> $integrations */
+			$integrations = $options['integrations'] ?? [];
+			$options['integrations'] = self::addDefaultIntegrations($integrations, $config['defaultIntegrations']);
+		}
 
 		self::validateConfig($options);
 
@@ -64,6 +71,31 @@ class Sentry
 		SentrySdk::init($client);
 
 		return $client;
+	}
+
+	/**
+	 * User integrations take precedence over the default ones of the same class or its ancestor,
+	 * the SDK compares only exact classes, so both would be used
+	 *
+	 * @param array<IntegrationInterface> $integrations
+	 * @param list<IntegrationInterface> $defaultIntegrations
+	 * @return list<IntegrationInterface>
+	 */
+	private static function addDefaultIntegrations(array $integrations, array $defaultIntegrations): array
+	{
+		$merged = array_values($integrations);
+
+		foreach ($defaultIntegrations as $defaultIntegration) {
+			foreach ($integrations as $integration) {
+				if ($integration instanceof $defaultIntegration) {
+					continue 2;
+				}
+			}
+
+			$merged[] = $defaultIntegration;
+		}
+
+		return $merged;
 	}
 
 	/**

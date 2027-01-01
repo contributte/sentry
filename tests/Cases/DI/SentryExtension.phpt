@@ -16,6 +16,8 @@ use Nette\Bridges\HttpDI\HttpExtension;
 use Nette\DI\Compiler;
 use Nette\DI\InvalidConfigurationException;
 use Nette\DI\ServiceCreationException;
+use Nette\Http\Request;
+use Nette\Http\UrlScript;
 use Psr\Log\NullLogger;
 use Sentry\ClientInterface;
 use Sentry\Integration\DedupeIntegration;
@@ -31,6 +33,7 @@ use Sentry\NoOpClient;
 use Sentry\SentrySdk;
 use Tester\Assert;
 use Tester\Environment;
+use Tests\Fixtures\CustomSecurityIntegration;
 use Tests\Fixtures\DummyRepresentationSerializer;
 use Tests\Fixtures\DummyTransport;
 use Tracy\Bridges\Nette\TracyExtension;
@@ -226,7 +229,60 @@ Toolkit::test(function (): void {
 
 	call_user_func([$container, 'initialize']);
 
-	Assert::count(13, SentrySdk::getClient()->getOptions()->getIntegrations());
+	Assert::count(12, SentrySdk::getClient()->getOptions()->getIntegrations());
+});
+
+// Subclass of a default integration replaces it, otherwise the default one would send full IP address
+Toolkit::test(function (): void {
+	$definitions = [
+		'- Tests\Fixtures\CustomSecurityIntegration(anonymizeIp: true)',
+		'- @customSecurityIntegration',
+	];
+
+	foreach ($definitions as $definition) {
+		$transport = new DummyTransport();
+		$container = ContainerBuilder::of()
+			->withCompiler(function (Compiler $compiler) use ($definition): void {
+				$compiler->addExtension('http', new HttpExtension(false));
+				$compiler->addExtension('tracy', new TracyExtension());
+				$compiler->addExtension('sentry', new SentryExtension());
+				$compiler->addConfig(Neonkit::load('
+					services:
+						transport:
+							type: Sentry\Transport\TransportInterface
+							imported: true
+						customSecurityIntegration:
+							create: Tests\Fixtures\CustomSecurityIntegration(anonymizeIp: true)
+							autowired: false
+
+					sentry:
+						enable: true
+
+						client:
+							dsn: "https://fakefakefake@fakefake.ingest.sentry.io/12345678"
+							integrations:
+								' . $definition . '
+
+						clientBuilder:
+							transport: @transport
+				'));
+			})
+			->build();
+		$container->addService('transport', $transport);
+		$container->removeService('http.request');
+		$container->addService('http.request', new Request(new UrlScript('https://example.com/'), remoteAddress: '203.0.113.195'));
+		call_user_func([$container, 'initialize']);
+
+		$classes = array_map(get_class(...), SentrySdk::getClient()->getOptions()->getIntegrations());
+		Assert::contains(CustomSecurityIntegration::class, $classes);
+		Assert::notContains(NetteSecurityIntegration::class, $classes);
+		Assert::count(12, $classes);
+
+		SentrySdk::getClient()->captureMessage('foo');
+		Assert::count(1, $transport->events);
+		Assert::same('203.0.113.0', $transport->events[0]->getUser()?->getIpAddress());
+		Assert::notContains('203.0.113.195', serialize([$transport->events[0]->getUser(), $transport->events[0]->getRequest()]));
+	}
 });
 
 // Test client has custom logger

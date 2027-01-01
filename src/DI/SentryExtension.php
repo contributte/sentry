@@ -79,11 +79,10 @@ class SentryExtension extends CompilerExtension
 
 		$builder = $this->getContainerBuilder();
 		$client = $config->client;
+		$sentry = ['client' => $client, 'clientBuilder' => $config->clientBuilder];
 
 		if ($config->integrations) {
-			$integrations = $client['integrations'] ?? [];
-
-			if (!is_array($integrations)) {
+			if (!is_array($client['integrations'] ?? [])) {
 				throw new InvalidConfigurationException(sprintf(
 					"The item '%s › client › integrations' can be a callable only if default integrations are disabled ('%s › integrations: false').",
 					$this->name,
@@ -91,9 +90,7 @@ class SentryExtension extends CompilerExtension
 				));
 			}
 
-			// User integrations of the same class take precedence (the SDK keeps the first one)
-			$client['integrations'] = [
-				...$integrations,
+			$sentry['defaultIntegrations'] = [
 				// Sentry
 				new Statement(EnvironmentIntegration::class),
 				new Statement(ErrorListenerIntegration::class),
@@ -121,7 +118,7 @@ class SentryExtension extends CompilerExtension
 
 		$builder->addDefinition($this->prefix('client'))
 			->setType(ClientInterface::class)
-			->setFactory([Sentry::class, 'register'], [['client' => $client, 'clientBuilder' => $config->clientBuilder]])
+			->setFactory([Sentry::class, 'register'], [$sentry])
 			// NetteRequestFetcher uses Nette HTTP request of the container of the active client
 			->addSetup([NetteRequestFetcher::class, 'bindContainer'], ['@self', '@container'])
 			->setAutowired(false);
