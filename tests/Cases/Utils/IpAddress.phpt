@@ -64,3 +64,61 @@ Toolkit::test(function (): void {
 		'User-Agent' => ['192.0.2.60'],
 	]));
 });
+
+// Headers of proxies and CDNs
+Toolkit::test(function (): void {
+	$headers = [
+		'X-Forwarded-For',
+		'X-Original-Forwarded-For',
+		'Forwarded-For',
+		'X-Forwarded',
+		'X-Vercel-Forwarded-For',
+		'X-Real-IP',
+		'Client-IP',
+		'X-Client-IP',
+		'True-Client-IP',
+		'X-Cluster-Client-IP',
+		'Fastly-Client-IP',
+		'Fly-Client-IP',
+		'CF-Connecting-IP',
+		'CF-Connecting-IPv6',
+		'CF-Pseudo-IPv4',
+		'X-Azure-ClientIP',
+		'X-Azure-SocketIP',
+		'X-Envoy-External-Address',
+		'X-Remote-IP',
+		'Remote-Addr',
+		'X-Remote-Addr',
+		'X-Remote-Address',
+		'X-Original-For',
+		'X-Forwarded-For-Original',
+		'X-Client-IP-Address',
+		'X-ClientAddr',
+	];
+
+	foreach ($headers as $header) {
+		Assert::same([$header => ['203.0.113.0']], IpAddress::anonymizeHeaders([$header => ['203.0.113.195']]), $header);
+	}
+
+	Assert::same(
+		['CloudFront-Viewer-Address' => ['203.0.113.0'], 'Forwarded' => ['for="203.0.113.0"']],
+		IpAddress::anonymizeHeaders(['CloudFront-Viewer-Address' => ['203.0.113.195:46532'], 'Forwarded' => ['for="203.0.113.195']])
+	);
+
+	// Other headers are kept
+	$others = [
+		'X-Forwarded-Host' => ['192.0.2.60'],
+		'X-Forwarded-Proto' => ['https'],
+		'Host' => ['192.0.2.60:8080'],
+		'X-Zip' => ['12345'],
+		'X-Membership' => ['gold'],
+		'X-IP-Country' => ['CZ'],
+	];
+	Assert::same($others, IpAddress::anonymizeHeaders($others));
+});
+
+// 6to4 address contains IPv4 address (2002:cb00:71c3:: is 203.0.113.195)
+Toolkit::test(function (): void {
+	Assert::same('2002:cb00:7100::', IpAddress::anonymize('2002:cb00:71c3:1::1'));
+	Assert::same('2003:cb00:71c3::', IpAddress::anonymize('2003:cb00:71c3:1::1'));
+});
