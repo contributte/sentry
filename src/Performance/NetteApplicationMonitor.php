@@ -33,7 +33,15 @@ class NetteApplicationMonitor
 
 		$scope = SentrySdk::getIsolationScope();
 
-		if ($scope->getTransaction() !== null) {
+		$transaction = $scope->getTransaction();
+
+		// Transaction of the previous request is already finished in long-running processes
+		if ($transaction !== null && $transaction->getEndTimestamp() === null) {
+			// Forwarded request may have any method (e.g. Presenter::restoreRequest()), it is a part of the running transaction
+			if (count($application->getRequests()) > 1) {
+				return;
+			}
+
 			throw new PerformanceException('Transaction already started');
 		}
 
@@ -43,11 +51,14 @@ class NetteApplicationMonitor
 			$this->request->getHeader('baggage') ?? ''
 		);
 		$context->setOp('nette.request');
+		// Parameters come from URL, so they may be arrays (e.g. ?do[]=foo)
+		$action = $request->getParameter('action');
+		$signal = $request->getParameter('do');
 		$context->setName(sprintf(
 			'%s %s %s',
 			$request->getPresenterName(),
-			$request->getParameter('action') ?? 'unknown', // @phpstan-ignore-line
-			$request->getParameter('do') ?? '' // @phpstan-ignore-line
+			is_string($action) ? $action : 'unknown',
+			is_string($signal) ? $signal : ''
 		));
 		$context->setStartTimestamp(microtime(true));
 

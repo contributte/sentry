@@ -67,8 +67,8 @@ class NetteSecurityIntegration extends BaseIntegration
 
 	protected function createUser(IIdentity $identity, bool $collectUserInfo): UserDataBag
 	{
-		/** @var array<string, mixed> $data */
-		$data = $identity->getData();
+		/** @var array<string, mixed> $data Custom identity may not have getData(), it is not declared by IIdentity */
+		$data = method_exists($identity, 'getData') ? $identity->getData() : [];
 
 		$user = new UserDataBag(
 			(string) $identity->getId(),

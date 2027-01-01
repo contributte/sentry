@@ -156,6 +156,9 @@ sentry:
 Without the argument, the autowired logger is the `MultiLogger`, which sends SDK messages (with levels from `logger.captureLevels`)
 to Sentry as well. Messages logged by the SDK while an event is being sent are never sent to Sentry again (to avoid infinite recursion).
 
+PHP errors (e.g. warnings) are captured by the SDK `ErrorListenerIntegration` with a stack trace, so the message logged by Tracy for the same error
+is not sent to Sentry. It is sent only if the error is not captured by the integration (e.g. it is not registered or `error_types` exclude the error).
+
 See more about configuration under key `sentry` in [official documentation](https://docs.sentry.io/platforms/php/).
 
 ## Privacy
@@ -247,7 +250,7 @@ sensitive values, so they are sent only for keys listed in the `identityKeys` op
 If you want to send the IP address in anonymized form (IPv4 `/24`, IPv6 `/48`, e.g. `192.168.122.1` → `192.168.122.0`),
 enable the `anonymizeIp` option. The anonymized IP address is then sent instead of the full one in every event
 (also for anonymous users), even if collecting user info is disabled. IP addresses in the request data collected by
-`RequestIntegration` (`REMOTE_ADDR` and proxy headers like `X-Forwarded-For`, `X-Real-IP` or `Forwarded`)
+`RequestIntegration` (`REMOTE_ADDR` and headers of proxies and CDNs like `X-Forwarded-For`, `CF-Connecting-IPv6` or `Forwarded`)
 are anonymized as well, regardless of the order of integrations (also for errors raised before the Nette HTTP request is created).
 
 ```neon
